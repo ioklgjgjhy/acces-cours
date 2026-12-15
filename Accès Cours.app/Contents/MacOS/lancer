@@ -1,0 +1,119 @@
+#!/bin/bash
+# Accès Cours — lanceur
+# Les outils (Python, cache, modèles) vivent HORS du Bureau : le Bureau est synchronisé
+# par iCloud, qui décharge les gros fichiers et casse l'environnement Python.
+RACINE="$(cd "$(dirname "$0")/../../.." && pwd)"
+PROG="$RACINE/Programme"
+# Le lourd (Python, cache, modèles) reste dans le dossier du projet, mais dans un
+# dossier « .nosync » : iCloud ne synchronise pas ce qui porte cette extension, donc
+# il ne le décharge plus et ne le compte plus dans l'espace iCloud.
+LOURD="$PROG/.outils.nosync"
+OUT="$PROG/.outils"
+mkdir -p "$LOURD" "$OUT" 2>/dev/null
+TRACE="$OUT/demarrage-trace.log"
+dire() { echo "$(date '+%F %T')  $*" >>"$TRACE" 2>/dev/null; }
+dire "=== lancement : $* ==="
+cd "$PROG" || { dire "ECHEC : dossier Programme introuvable"; exit 1; }
+export UV_CACHE_DIR="$LOURD/cache" UV_PYTHON_INSTALL_DIR="$LOURD/python" HF_HOME="$LOURD/modeles"
+export ACCES_COURS_LOURD="$LOURD"
+AUTO=0; [ "$1" = "--auto" ] && AUTO=1
+erreur() { dire "ERREUR AFFICHEE : $1"
+  [ "$AUTO" = 1 ] && { echo "$1" >>"$OUT/auto.log"; exit 1; }
+  osascript -e "display dialog \"$1\" with title \"Accès Cours\" buttons {\"OK\"} with icon caution" >/dev/null 2>&1; exit 1; }
+
+# --- Les fichiers du programme doivent être sur le disque, pas seulement dans
+#     iCloud. Le Bureau est synchronisé : iCloud décharge ce qu'on n'a pas
+#     ouvert depuis un moment, et le programme ne démarre plus.
+#     Parade : on garde une copie dans .outils.nosync, qu'iCloud ne touche
+#     jamais, et on la remet en place si l'originale a été déchargée.
+ANCIEN="$PROG/.outils"
+COPIE="$LOURD/source"
+mkdir -p "$COPIE" 2>/dev/null
+sur_le_disque() {   # $1 = nom du fichier
+  T=$(stat -f '%z' "$PROG/$1" 2>/dev/null); B=$(stat -f '%b' "$PROG/$1" 2>/dev/null)
+  [ -n "$T" ] && { [ "$T" = "0" ] || [ "$B" != "0" ]; }
+}
+for f in app.py ui.html; do
+  if sur_le_disque "$f"; then
+    # On ne rafraîchit la copie que si l'original est plus récent : iCloud
+    # peut rendre une vieille version, elle ne doit pas écraser la bonne.
+    if [ "$PROG/$f" -nt "$COPIE/$f" ]; then
+      cp -p "$PROG/$f" "$COPIE/$f" 2>/dev/null && dire "$f : copie de secours mise à jour"
+    else
+      dire "$f : présent, la copie est déjà à jour"
+    fi
+    continue
+  fi
+  dire "PAS SUR LE DISQUE : $f — on demande le téléchargement à iCloud"
+  /usr/bin/brctl download "$PROG/$f" >/dev/null 2>&1
+  i=0
+  while [ $i -lt 8 ]; do
+    sleep 1; i=$((i + 1))
+    sur_le_disque "$f" && break
+  done
+  if sur_le_disque "$f"; then
+    dire "$f : iCloud l'a rendu après $i s"
+    [ "$PROG/$f" -nt "$COPIE/$f" ] && cp -p "$PROG/$f" "$COPIE/$f" 2>/dev/null
+  elif [ -s "$COPIE/$f" ]; then
+    # iCloud traîne. Inutile d'insister : on travaillera sur la copie.
+    dire "$f : on utilisera la copie hors iCloud"
+  else
+    erreur "iCloud n'a pas encore téléchargé $f et il n'existe pas de copie de secours. Ouvre le dossier Programme, clic droit sur le fichier puis « Télécharger maintenant », attends la fin, et relance."
+  fi
+done
+# Le programme s'exécute toujours depuis la copie : elle est hors d'iCloud,
+# donc toujours lisible. Les cours, eux, restent dans le dossier habituel.
+[ -s "$COPIE/app.py" ] || erreur "La copie du programme est introuvable. Relance dans un instant."
+[ -s "$COPIE/ui.html" ] || erreur "La copie de l'interface est introuvable. Relance dans un instant."
+export ACCES_COURS_PROG="$PROG"
+
+# --- Le lourd ne doit jamais rester sur le Bureau : iCloud le synchronise et le décharge.
+#     On vérifie à chaque lancement, pas une seule fois.
+if [ -d "$ANCIEN" ]; then
+  for d in uv uvx python modeles cache bin; do
+    if [ -e "$ANCIEN/$d" ] && [ ! -e "$LOURD/$d" ]; then
+      mv "$ANCIEN/$d" "$LOURD/$d" 2>>"$TRACE" && dire "sorti d'iCloud : $d" || dire "non déplacé : $d"
+    fi
+  done
+fi
+
+UVBIN="$(ls "$LOURD/uv" "$ANCIEN/uv" 2>/dev/null | head -1)"
+if [ -z "$UVBIN" ] || [ ! -s "$UVBIN" ]; then
+  dire "uv absent ou vide : réinstallation"
+  osascript -e 'display notification "Préparation, quelques minutes…" with title "Accès Cours"' >/dev/null 2>&1
+  curl -LsSf https://astral.sh/uv/install.sh | env UV_INSTALL_DIR="$LOURD" UV_NO_MODIFY_PATH=1 sh >"$OUT/install.log" 2>&1
+  UVBIN="$(ls "$LOURD/uv" "$LOURD/bin/uv" 2>/dev/null | head -1)"
+  [ -z "$UVBIN" ] && erreur "Préparation impossible. Vérifie ta connexion Internet."
+fi
+# Une instance restée coincée (uv figé sur un verrou de cache) empêche tout
+# nouveau démarrage : on l'écarte, puis on écarte le verrou s'il est orphelin.
+for vieux in $(pgrep -f "managed-python .*app.py" 2>/dev/null); do
+  if [ "$vieux" != "$$" ]; then
+    kill -9 "$vieux" 2>/dev/null && dire "instance coincée écartée : $vieux"
+  fi
+done
+if [ -e "$LOURD/cache/.lock" ] && [ -z "$(pgrep -f 'managed-python .*app.py' 2>/dev/null)" ]; then
+  rm -f "$LOURD/cache/.lock" 2>/dev/null && dire "verrou de cache écarté"
+fi
+
+dire "uv=$UVBIN"
+
+JOURNAL="$LOURD/demarrage.log"; [ "$AUTO" = 1 ] && JOURNAL="$LOURD/demarrage-auto.log"
+rm -f "$JOURNAL" 2>/dev/null
+n=0
+while :; do
+  n=$((n+1))
+  dire "tentative $n"
+  "$UVBIN" run --python 3.12 --managed-python "$COPIE/app.py" "$@" >"$JOURNAL" 2>&1
+  code=$?
+  dire "tentative $n terminée, code=$code"
+  [ $code -eq 0 ] && { dire "=== fin normale ==="; exit 0; }
+  dire "--- journal ---"; tail -30 "$JOURNAL" >>"$TRACE" 2>/dev/null; dire "--- fin du journal ---"
+  if [ $n -eq 1 ]; then
+    dire "environnement sans doute incomplet : on le reconstruit"
+    rm -rf "$LOURD/cache/environments-v2" 2>>"$TRACE"
+    osascript -e 'display notification "Reconstruction du moteur, quelques minutes…" with title "Accès Cours"' >/dev/null 2>&1
+  fi
+  [ $n -ge 3 ] && erreur "Le programme n'a pas pu démarrer (code $code). Détails dans Programme/.outils/demarrage-trace.log"
+  sleep 5
+done
