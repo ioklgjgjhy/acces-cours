@@ -1,0 +1,9 @@
+# Ce qui ne doit jamais partir sur GitHub
+Programme/.outils/
+Programme/.outils.nosync/
+Programme/journal.txt
+Programme/cours.json
+Programme/*.sauvegarde.json
+Enregistrements/
+Pour maman/
+.DS_Store
