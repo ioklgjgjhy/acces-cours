@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+<key>CFBundleName</key><string>Accès Cours</string>
+<key>CFBundleDisplayName</key><string>Accès Cours</string>
+<key>CFBundleIdentifier</key><string>fr.transcription-cours.app</string>
+<key>CFBundleVersion</key><string>9</string>
+<key>CFBundleShortVersionString</key><string>9.0</string>
+<key>CFBundlePackageType</key><string>APPL</string>
+<key>CFBundleExecutable</key><string>lancer</string>
+<key>CFBundleIconFile</key><string>app</string>
+<key>NSHighResolutionCapable</key><true/>
+</dict></plist>
