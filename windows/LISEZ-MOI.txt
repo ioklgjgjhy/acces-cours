@@ -1,0 +1,81 @@
+TRANSCRIPTION DES COURS — version Windows 1.0
+=============================================
+
+Transforme les enregistrements de cours en documents Word, sur le PC,
+avec la carte graphique NVIDIA.
+
+Rien n'est envoye sur Internet : tout se passe sur ta machine.
+
+
+CE QU'IL FAUT
+-------------
+- Windows 10 ou 11, 64 bits.
+- Une carte graphique NVIDIA (sans elle, ca marche quand meme, mais
+  beaucoup plus lentement, sur le processeur).
+- De la place sur le disque : environ 4 Go pour le moteur et le modele.
+
+Rien a installer a la main. Le programme telecharge ce qu'il lui faut
+au premier lancement, et met tout dans son propre dossier "outils".
+
+
+COMMENT S'EN SERVIR
+-------------------
+1. Branche le T7.
+2. Double-clique sur "Transcrire".
+   La premiere fois, compte dix a vingt minutes : il telecharge Python,
+   le moteur et le modele. Les fois suivantes, quelques secondes.
+3. Le programme trouve tout seul le dossier des enregistrements.
+   S'il se trompe, le bouton "Changer de dossier" est la.
+4. Les cours qui ont deja leur document sont decoches : ils seront sautes.
+5. Clique sur "Tout transcrire".
+
+Tu peux fermer la fenetre a tout moment : le cours en cours se termine
+proprement, et les suivants reprendront au prochain lancement.
+
+
+CE QUE LE PROGRAMME NE FAIT JAMAIS
+----------------------------------
+- Il ne supprime aucun fichier. Ni son, ni PDF, ni Word. Jamais.
+- Il n'ecrase pas un document existant : s'il y a deja un fichier du
+  meme nom, il ajoute un " 2 " a la fin.
+- Il ne touche pas aux cours deja transcrits.
+
+Les suppressions, c'est toi qui les fais, dans l'Explorateur.
+
+
+LES COMPTEURS
+-------------
+- documents ecrits : combien de Word sont sortis depuis le debut.
+- cours restants : ce qu'il reste a faire.
+- vitesse : "x30" veut dire trente fois plus vite que la duree du cours.
+- mots par minute : le debit de transcription en ce moment.
+- temps restant : l'estimation pour finir toute la serie.
+
+
+SI UN COURS EST MARQUE "A VERIFIER"
+-----------------------------------
+C'est que le texte ne couvre pas toute la duree du son : il manque la
+fin. Le document est quand meme ecrit. Relance ce cours seul pour le
+refaire, ou ouvre-le pour voir ou ca s'arrete.
+
+
+METTRE A JOUR
+-------------
+Double-clique sur "Mettre a jour". Il regarde le depot, et ne remplace
+que les fichiers qui ont change. Tes cours, ton journal et les outils
+deja installes ne sont jamais touches.
+
+La premiere fois, il demande un jeton GitHub, qu'il garde ensuite dans
+outils\jeton.txt. Ce fichier donne acces au depot : ne partage pas le
+disque avec quelqu'un a qui tu ne donnerais pas cet acces. Pour le
+retirer, supprime simplement outils\jeton.txt.
+
+
+SI QUELQUE CHOSE CLOCHE
+-----------------------
+- "Aucune carte NVIDIA detectee" : verifie que les pilotes NVIDIA sont
+  a jour. Le programme basculera tout seul sur le processeur, en
+  beaucoup plus lent.
+- Le programme ne demarre pas : regarde outils\demarrage.log.
+- Une erreur pendant un cours : regarde outils\journal.txt. Le cours
+  est marque "echec" et les autres continuent.
