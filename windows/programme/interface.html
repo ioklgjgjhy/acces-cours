@@ -1,0 +1,241 @@
+<!DOCTYPE html>
+<html lang="fr"><head><meta charset="utf-8">
+<title>Transcription des cours</title>
+<style>
+:root{
+  --fond:#14161a; --carte:#1c1f26; --carte2:#22262f; --bord:#2d3340;
+  --txt:#e8ecf4; --doux:#98a2b8; --accent:#5b9cff; --vert:#3dd68c;
+  --orange:#ffa94d; --rouge:#ff6b6b; --r:14px;
+}
+*{box-sizing:border-box;margin:0;padding:0}
+body{background:var(--fond);color:var(--txt);font:16px/1.5 -apple-system,"Segoe UI",system-ui,sans-serif;
+  padding:22px;user-select:none}
+h1{font-size:22px;display:flex;align-items:center;gap:11px;margin-bottom:4px}
+.pastille{width:11px;height:11px;border-radius:50%;background:var(--doux);flex:none}
+.pastille.ok{background:var(--vert);box-shadow:0 0 10px var(--vert)}
+.pastille.non{background:var(--rouge)}
+.sous{color:var(--doux);font-size:14px;margin-bottom:20px}
+.carte{background:var(--carte);border:1px solid var(--bord);border-radius:var(--r);
+  padding:18px;margin-bottom:16px}
+.rang{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.esp{justify-content:space-between}
+button{font:inherit;color:var(--txt);background:var(--carte2);border:1px solid var(--bord);
+  border-radius:10px;padding:10px 16px;cursor:pointer;transition:.12s}
+button:hover:not(:disabled){border-color:var(--accent)}
+button:disabled{opacity:.4;cursor:default}
+button.fort{background:var(--accent);border-color:var(--accent);color:#06101f;font-weight:700}
+button.stop{background:var(--rouge);border-color:var(--rouge);color:#2b0505;font-weight:700}
+.chemin{font-size:13px;color:var(--doux);word-break:break-all;flex:1;min-width:200px}
+
+/* compteurs */
+.compteurs{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px}
+.bloc{background:var(--carte2);border-radius:12px;padding:14px 16px}
+.bloc .val{font-size:26px;font-weight:700;font-variant-numeric:tabular-nums;line-height:1.15}
+.bloc .lib{font-size:12px;color:var(--doux);margin-top:3px;text-transform:uppercase;letter-spacing:.04em}
+.bloc.vert .val{color:var(--vert)} .bloc.bleu .val{color:var(--accent)}
+.bloc.orange .val{color:var(--orange)} .bloc.rouge .val{color:var(--rouge)}
+
+.barre{height:10px;background:var(--carte2);border-radius:99px;overflow:hidden;margin:14px 0 8px}
+.barre i{display:block;height:100%;width:0;background:linear-gradient(90deg,var(--accent),var(--vert));
+  border-radius:99px;transition:width .4s}
+.encours{font-size:14px;color:var(--doux);display:flex;justify-content:space-between;gap:12px}
+.encours b{color:var(--txt);font-weight:600}
+
+/* liste */
+.liste{max-height:300px;overflow:auto;border:1px solid var(--bord);border-radius:12px}
+.ligne{display:flex;align-items:center;gap:11px;padding:9px 14px;border-bottom:1px solid var(--bord);font-size:14px}
+.ligne:last-child{border-bottom:none}
+.ligne:hover{background:var(--carte2)}
+.ligne .nom{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ligne .mat{color:var(--doux);font-size:12px;flex:none}
+.et{font-size:12px;padding:3px 9px;border-radius:99px;flex:none;font-weight:600}
+.et.fait{background:rgba(61,214,140,.16);color:var(--vert)}
+.et.afaire{background:rgba(91,156,255,.16);color:var(--accent)}
+.et.encours{background:rgba(255,169,77,.16);color:var(--orange)}
+.et.verif{background:rgba(255,169,77,.2);color:var(--orange)}
+.et.echec{background:rgba(255,107,107,.16);color:var(--rouge)}
+input[type=checkbox]{width:17px;height:17px;accent-color:var(--accent);cursor:pointer;flex:none}
+.note{font-size:13px;color:var(--doux);margin-top:10px;line-height:1.5}
+.msg{margin-top:12px;padding:11px 14px;border-radius:10px;font-size:14px;display:none}
+.msg.on{display:block}
+.msg.info{background:rgba(91,156,255,.12);color:var(--accent)}
+.msg.bien{background:rgba(61,214,140,.12);color:var(--vert)}
+.msg.mal{background:rgba(255,107,107,.12);color:var(--rouge)}
+</style></head>
+<body>
+
+<h1><span class="pastille" id="pGpu"></span>Transcription des cours</h1>
+<div class="sous" id="sousTitre">Démarrage…</div>
+
+<div class="carte">
+  <div class="rang esp">
+    <div class="chemin" id="chemin">Recherche du dossier des cours…</div>
+    <div class="rang">
+      <button onclick="choisir()">Changer de dossier</button>
+      <button onclick="relire()">Actualiser</button>
+    </div>
+  </div>
+</div>
+
+<div class="carte">
+  <div class="compteurs">
+    <div class="bloc vert"><div class="val" id="cFaits">0</div><div class="lib">documents écrits</div></div>
+    <div class="bloc bleu"><div class="val" id="cRestants">0</div><div class="lib">cours restants</div></div>
+    <div class="bloc"><div class="val" id="cVitesse">—</div><div class="lib">vitesse</div></div>
+    <div class="bloc"><div class="val" id="cMots">—</div><div class="lib">mots par minute</div></div>
+    <div class="bloc orange"><div class="val" id="cReste">—</div><div class="lib">temps restant</div></div>
+    <div class="bloc rouge" id="blocEchecs" style="display:none"><div class="val" id="cEchecs">0</div><div class="lib">échecs</div></div>
+  </div>
+  <div class="barre"><i id="barre"></i></div>
+  <div class="encours">
+    <span id="enCours">En attente</span>
+    <span id="depuis"></span>
+  </div>
+  <div class="msg" id="msg"></div>
+  <div class="rang" style="margin-top:16px">
+    <button class="fort" id="bGo" onclick="lancer()">Tout transcrire</button>
+    <button class="stop" id="bStop" onclick="arreter()" disabled>Arrêter</button>
+    <button onclick="api().ouvrir_dossier()">Ouvrir le dossier</button>
+    <button onclick="api().ouvrir_journal()">Voir le journal</button>
+  </div>
+</div>
+
+<div class="carte">
+  <div class="rang esp" style="margin-bottom:12px">
+    <b>Les cours</b>
+    <div class="rang">
+      <button onclick="cocher(true)">Tout cocher</button>
+      <button onclick="cocher(false)">Tout décocher</button>
+    </div>
+  </div>
+  <div class="liste" id="liste"></div>
+  <div class="note">
+    Un cours qui a déjà son document est décoché et sera sauté.
+    Rien n'est jamais supprimé : ni le son, ni le PDF. Si un document du même nom
+    existe déjà, un « 2 » est ajouté au lieu de l'écraser.
+  </div>
+</div>
+
+<script>
+const $ = i => document.getElementById(i);
+const api = () => window.pywebview.api;
+let COURS = [], SEL = new Set(), TIC = null, LANCE = false;
+
+const esc = s => String(s == null ? "" : s).replace(/[&<>"]/g,
+  c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+
+function duree(s){
+  if (s == null) return "—";
+  s = Math.round(s);
+  const h = Math.floor(s/3600), m = Math.floor(s%3600/60);
+  if (h) return h + " h " + String(m).padStart(2,"0");
+  if (m) return m + " min";
+  return s + " s";
+}
+
+function message(cl, txt){
+  const e = $("msg");
+  e.className = "msg" + (txt ? " on " + cl : "");
+  e.textContent = txt || "";
+}
+
+async function demarrer(){
+  let r;
+  try { r = await api().demarrage(); } catch(e){ return; }
+  $("sousTitre").textContent = (r.gpu ? "Carte graphique : " + r.gpu : "Aucune carte NVIDIA détectée — ce sera lent")
+    + "   ·   version " + r.version;
+  $("pGpu").className = "pastille " + (r.gpu ? "ok" : "non");
+  poser(r);
+  if (!r.dossier) message("mal", "Aucun dossier d'enregistrements trouvé. Clique sur « Changer de dossier ».");
+  TIC = setInterval(tic, 700);
+}
+
+function poser(r){
+  COURS = r.cours || [];
+  $("chemin").textContent = r.dossier || "Aucun dossier";
+  SEL = new Set(COURS.filter(c => !c.fait).map(c => c.son));
+  rendre();
+}
+
+function rendre(){
+  const l = $("liste");
+  if (!COURS.length){ l.innerHTML = '<div class="ligne"><span class="nom">Aucun cours trouvé ici.</span></div>'; return; }
+  l.innerHTML = COURS.map(c => {
+    const et = c.etat === "fait" ? ["fait","déjà fait"]
+      : c.etat === "en cours" ? ["encours","en cours"]
+      : c.etat === "à vérifier" ? ["verif","à vérifier"]
+      : c.etat === "échec" ? ["echec","échec"]
+      : ["afaire","à faire"];
+    return `<div class="ligne">`
+      + `<input type="checkbox" ${SEL.has(c.son) ? "checked" : ""} ${c.fait ? "disabled" : ""}`
+      + ` onchange="bascule('${esc(c.son).replace(/'/g,"\\'")}',this.checked)">`
+      + `<span class="nom" title="${esc(c.nom)}">${esc(c.nom)}</span>`
+      + (c.matiere ? `<span class="mat">${esc(c.matiere)}</span>` : "")
+      + `<span class="et ${et[0]}">${et[1]}</span></div>`;
+  }).join("");
+  const n = SEL.size;
+  $("bGo").textContent = n ? "Transcrire " + n + " cours" : "Rien à transcrire";
+  $("bGo").disabled = !n || LANCE;
+}
+
+function bascule(son, v){ v ? SEL.add(son) : SEL.delete(son); rendre(); }
+function cocher(v){
+  SEL = v ? new Set(COURS.filter(c => !c.fait).map(c => c.son)) : new Set();
+  rendre();
+}
+
+async function choisir(){ poser(await api().choisir_dossier()); }
+async function relire(){ poser(await api().relire()); message("", ""); }
+
+async function lancer(){
+  if (!SEL.size) return;
+  LANCE = true; $("bGo").disabled = true; $("bStop").disabled = false;
+  message("info", "Chargement du modèle, un instant…");
+  await api().lancer([...SEL]);
+}
+
+async function arreter(){
+  $("bStop").disabled = true;
+  message("info", "Arrêt demandé : le cours en cours se termine proprement.");
+  await api().arreter();
+}
+
+async function tic(){
+  let e;
+  try { e = await api().etat(); } catch(err){ return; }
+
+  $("cFaits").textContent = e.faits || 0;
+  $("cRestants").textContent = e.restants || 0;
+  $("cVitesse").textContent = e.vitesse > 0.2 ? "x" + e.vitesse.toFixed(1) : "—";
+  $("cMots").textContent = e.mots_min > 1 ? Math.round(e.mots_min) : "—";
+  $("cReste").textContent = e.reste_s != null ? duree(e.reste_s) : "—";
+  if (e.echecs){ $("blocEchecs").style.display = ""; $("cEchecs").textContent = e.echecs; }
+
+  $("barre").style.width = (e.pct || 0) + "%";
+  $("enCours").innerHTML = e.cours
+    ? "En cours : <b>" + esc(e.cours) + "</b> — " + Math.round(e.pct || 0) + " %"
+      + (e.mots ? " · " + e.mots + " mots" : "")
+    : (e.en_cours ? "Préparation…" : "En attente");
+  $("depuis").textContent = e.depuis_s ? "depuis " + duree(e.depuis_s) : "";
+
+  // les états de la liste suivent le travail
+  if (e.cours_liste && e.cours_liste.length === COURS.length){
+    let ch = false;
+    e.cours_liste.forEach((x, i) => {
+      if (COURS[i] && COURS[i].etat !== x.etat){ COURS[i].etat = x.etat; ch = true; }
+    });
+    if (ch) rendre();
+  }
+
+  if (e.message) message(e.fini ? (e.echecs ? "mal" : "bien") : "info", e.message);
+
+  if (LANCE && !e.en_cours && e.fini){
+    LANCE = false; $("bStop").disabled = true;
+    poser(await api().relire());
+  }
+}
+
+window.addEventListener("pywebviewready", demarrer);
+if (window.pywebview && window.pywebview.api) demarrer();
+</script>
+</body></html>
