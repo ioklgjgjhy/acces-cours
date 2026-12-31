@@ -488,6 +488,9 @@ DEFAUT = {"auto": False, "archive": "", "modele": "auto", "doute": True, "vocabu
           "louvre_cours": "https://lms.ecoledulouvre.fr/course/view.php?id=11870"}
 
 
+REGLABLES = ("modele", "vocabulaire", "doute", "vacances", "app_audio", "nas_lien", "nas_id", "matieres", "avance_mat")
+
+
 def lire_reglages():
     r = json.loads(json.dumps(DEFAUT))
     try:
@@ -2884,6 +2887,21 @@ class Api:
             return {"erreur": str(e)}
         return {"ok": True}
 
+    def synchro_maintenant(self):
+        """Lance un passage tout de suite, et retente les fichiers en échec."""
+        if synchro is None:
+            return {"erreur": "Le fichier synchro.py manque dans le programme."}
+        if not synchro.reglages()["actif"]:
+            return {"erreur": "La synchronisation est coupée : allume d'abord l'interrupteur au-dessus."}
+        quand = time.time()
+        try:
+            synchro.demander()
+            veiller_synchro()
+        except Exception as e:
+            log.exception("Sauvegarde immédiate")
+            return {"erreur": str(e)}
+        return {"ok": True, "quand": quand}
+
     def synchro_apercu(self):
         """Compte ce qui serait copié. Ne copie rien."""
         try:
@@ -3070,6 +3088,21 @@ class Api:
             installer_auto(r)
         except Exception as e:
             log.exception("Installation du démarrage automatique")
+            return {"erreur": str(e)}
+        return {"ok": True}
+
+    def regler(self, d):
+        """Enregistre seulement les réglages qui viennent de changer."""
+        try:
+            avant = lire_reglages()
+            r = {**avant, **{k: v for k, v in d.items() if k in REGLABLES}}
+            ecrire_reglages(r)
+            log.info("Réglage enregistré : %s", ", ".join(k for k in d if k in REGLABLES))
+            # Réinstaller le démarrage couperait un cours en cours d'enregistrement : seulement si l'horaire change.
+            if r.get("auto") and creneaux_auto(r) != creneaux_auto(avant):
+                installer_auto(r)
+        except Exception as e:
+            log.exception("Réglages")
             return {"erreur": str(e)}
         return {"ok": True}
 

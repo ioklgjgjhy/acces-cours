@@ -1,4 +1,4 @@
-"""Accès Cours — synchronisation avec le NAS. Version 1.3
+"""Accès Cours — synchronisation avec le NAS. Version 1.4
 
 Copie dans les deux sens entre « Enregistrements » et le dossier du NAS.
 Règle absolue : aucun fichier de cours n'est jamais supprimé ni écrasé.
@@ -10,7 +10,7 @@ from logging.handlers import RotatingFileHandler
 from pathlib import Path
 from urllib.parse import quote, unquote
 
-VERSION = "1.3"
+VERSION = "1.4"
 MAC = sys.platform == "darwin"
 SOURCE = Path(__file__).resolve().parent
 LOURD = Path(os.environ.get("ACCES_COURS_LOURD") or SOURCE.parent)
@@ -26,6 +26,7 @@ ETAT = DONNEES / "synchro-etat.json"
 MEMOIRE = DONNEES / "synchro-memoire.json"
 VERROU = DONNEES / "synchro.verrou"
 JOURNAL = DONNEES / "synchro-journal.txt"
+DEMANDE = DONNEES / "synchro-maintenant.json"
 
 PAUSE = 60               # secondes entre deux passages quand tout est à jour
 PAUSE_COURTE = 15        # quand un fichier attend d'être stable
@@ -687,6 +688,15 @@ def journal():
         log.propagate = False
 
 
+def demander():
+    """Réclame un passage immédiat, sans attendre la minute suivante."""
+    ecrire(DEMANDE, {"quand": time.time()})
+
+
+def demande():
+    return lire(DEMANDE, {}).get("quand", 0)
+
+
 def boucle(stop=lambda: False):
     """Tourne jusqu'à ce que la synchronisation soit coupée. Rend « interdit » si macOS refuse l'accès."""
     verrou = prendre_verrou()
@@ -698,10 +708,15 @@ def boucle(stop=lambda: False):
     m = Moteur(fin)
     m.perime = lambda: os.stat(__file__).st_mtime != code
     log.info("=== Synchronisation %s démarrée ===", VERSION)
-    essai_montage = 0
+    essai_montage, vue = 0, demande()
     try:
         while not fin():
             attente = PAUSE
+            if demande() != vue:
+                vue, essai_montage = demande(), 0
+                for x in m.mem["echecs"].values():
+                    x["apres"] = 0
+                log.info("Sauvegarde immédiate demandée")
             try:
                 if m.passage():
                     attente = PAUSE_COURTE
@@ -722,7 +737,7 @@ def boucle(stop=lambda: False):
                 log.exception("Passage interrompu")
                 m.dire(phase="attente", message="Passage interrompu, nouvel essai dans une minute (%s)" % e)
             for _ in range(attente):
-                if fin() or m.perime():
+                if fin() or m.perime() or demande() != vue:
                     break
                 time.sleep(1)
                 m.dire(forcer=False)

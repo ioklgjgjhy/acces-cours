@@ -404,6 +404,10 @@ footer #statut{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 #demarrage .quoi{color:var(--doux);margin-bottom:22px}
 .vide-liste{text-align:center;padding:40px 20px;color:var(--doux)}
 .vide-liste svg{width:48px;height:48px;opacity:.5;margin-bottom:10px}
+#garde{position:fixed;left:50%;bottom:64px;transform:translateX(-50%);z-index:50;padding:8px 18px;border-radius:999px;
+  background:#1f7a45;color:#fff;font-weight:600;box-shadow:0 4px 16px rgba(0,0,0,.35)}
+#garde.err{background:#a3322b}
+#garde[hidden]{display:none}
 </style>
 </head>
 <body>
@@ -596,6 +600,7 @@ footer #statut{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
     <div class="msg" id="syncEtat" hidden></div>
     <div class="msg err" id="syncErr" hidden></div>
     <div class="rang" style="margin-top:12px">
+      <button class="b fort" onclick="syncMaintenant()" id="bSyncNow"></button>
       <button class="b" onclick="apercuSync()" id="bSyncVoir"></button>
       <button class="b" onclick="ouvrirSync('mac')" id="bSyncErr"></button>
       <button class="b" onclick="ouvrirSync('nas')" id="bSyncErrNas"></button>
@@ -730,13 +735,13 @@ footer #statut{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
     <div class="msg" id="majEtat" hidden></div>
   </div>
 
-  <div class="rang" style="justify-content:flex-end">
-    <button class="b fort gros" onclick="sauver()" id="bSauver"></button>
-  </div>
+  <div class="sous" style="text-align:center">Chaque r&eacute;glage s'enregistre tout seul d&egrave;s que tu le changes.</div>
   <div class="msg" id="msgSauver" hidden style="margin-bottom:30px"></div>
 </section>
 
 </main>
+
+<div id="garde" role="status" hidden></div>
 
 <footer>
   <span id="statut">Pr&ecirc;t</span>
@@ -841,6 +846,7 @@ function etiquettes(){
   m("bTestSon", I.haut, "Tester le son (6 s)");
   m("bChoisir", I.disque, "Choisir le disque"); m("bArchiver", I.bas, "Archiver maintenant");
   $("tMaj").innerHTML = I.bas + "Mises à jour";
+  m("bSyncNow", I.disque, "Sauvegarder maintenant");
   m("bSyncVoir", I.loupe, "Vérifier sans rien copier"); m("bSyncErr", I.alerte, "Erreurs sur le Mac");
   m("bSyncErrNas", I.alerte, "Erreurs sur le NAS"); m("bSyncJournal", I.texte, "Voir le journal");
   $("tSync").innerHTML = I.replay + "Synchronisation avec le NAS";
@@ -848,7 +854,6 @@ function etiquettes(){
   m("bLiberer", I.poubelle, "Faire de la place"); m("bOublier", I.non, "Oublier");
   m("bSafReg", I.outil, "Ouvrir les réglages de Safari");
   m("bJournal", I.texte, "Voir le journal");
-  m("bSauver", I.ok, "Enregistrer les réglages");
   $("tDirect").innerHTML = I.direct + "Enregistrer le cours maintenant";
   $("tAuto").innerHTML   = I.horloge + "Tout seul, aux heures de cours";
   $("tAutz").innerHTML   = I.alerte + "Autorisation manquante";
@@ -1513,6 +1518,33 @@ async function basculerSync(){
   message("msgSync", r.erreur ? "err" : "", r.erreur || "");
   majSync();
 }
+async function syncMaintenant(){
+  message("msgSync", "att", "Sauvegarde lancée…");
+  const r = await api().synchro_maintenant();
+  if (r.erreur){ message("msgSync", "err", r.erreur); return; }
+  const t = Date.now();
+  $("bSyncNow").disabled = true;
+  try {
+    while (true){
+      await new Promise(f => setTimeout(f, 1500));
+      const e = await api().synchro_etat();
+      if (!e.actif){ message("msgSync", "", ""); return; }
+      if (e.phase === "copie"){
+        message("msgSync", "att", "Une copie est en cours : " + (e.faits || 0) + " sur " + e.total + ". Elle continue toute seule.");
+        return;
+      }
+      if ((e.phase === "absent" || e.phase === "interdit") && e.quand > r.quand){ message("msgSync", "err", e.message); return; }
+      if ((e.derniere || 0) > r.quand){
+        const rate = (e.echecs || []).length;
+        message("msgSync", rate ? "err" : "ok", rate ? "Sauvegarde faite, sauf " + rate + " fichier(s) en échec."
+          : e.phase === "attente" ? "Sauvegarde faite. Quelques fichiers trop récents partiront dans les minutes qui viennent."
+          : "Sauvegarde faite : tout est à jour des deux côtés.");
+        return;
+      }
+      if (Date.now() - t > 90000){ message("msgSync", "att", "Toujours en train de comparer : la suite s'affiche au-dessus."); return; }
+    }
+  } finally { $("bSyncNow").disabled = false; }
+}
 async function apercuSync(){
   message("msgSync", "att", "Comparaison du Mac et du NAS…");
   const e = await api().synchro_apercu();
@@ -1543,10 +1575,15 @@ function poser(idB, idMot, v){
   $(idMot).textContent = v ? "oui" : "non";
   $(idMot).className = v ? "mot-oui" : "mot-non";
 }
-function basc(idB, idMot){ poser(idB, idMot, $(idB).getAttribute("aria-pressed") !== "true"); }
+function basc(idB, idMot){
+  const v = !lu(idB);
+  poser(idB, idMot, v);
+  garder(idB === "bVac" ? "vacances" : "doute", v);
+}
 const lu = idB => $(idB).getAttribute("aria-pressed") === "true";
 
 async function chargerReglages(){
+  await sauver();
   majSync();
   majMaj();
   REG = await api().reglages();
@@ -1623,37 +1660,48 @@ function bascMat(b){
   const v = b.getAttribute("aria-pressed") !== "true";
   b.setAttribute("aria-pressed", v);
   b.innerHTML = v ? I.ok + "oui" : I.non + "non";
-  const n = MAT[b.dataset.c].nom;
-  message("msgMat", v ? "ok" : "att",
-    (v ? n + " sera enregistré tout seul. " : n + " ne sera plus enregistré tout seul. ")
-    + "Pense à enregistrer les réglages en bas de la page.");
+  const n = MAT[b.dataset.c].nom, mats = {};
+  document.querySelectorAll('[data-r="mat"]').forEach(x => mats[x.dataset.c] = x.getAttribute("aria-pressed") === "true");
+  garder("matieres", mats);
+  message("msgMat", v ? "ok" : "att", v ? n + " sera enregistré tout seul." : n + " ne sera plus enregistré tout seul.");
 }
 
+/* Chaque réglage s'enregistre tout seul, et lui seul : les autres ne sont pas réécrits. */
+let CHANGES = {}, T_GARDE = 0, T_PASTILLE = 0;
+function garder(cle, valeur, delai){
+  CHANGES[cle] = valeur;
+  if (REG) REG[cle] = valeur;
+  clearTimeout(T_GARDE);
+  T_GARDE = setTimeout(sauver, delai || 0);
+}
 async function sauver(){
-  const r = JSON.parse(JSON.stringify(REG));
-  r.modele = $("rModele").value;
-  r.vocabulaire = $("rVoc").value;
-  r.doute = lu("bDoute");
-  r.vacances = lu("bVac");
-  r.app_audio = $("rApp").value;
-  r.nas_lien = ($("rNasLien") ? $("rNasLien").value : "").trim();
-  r.nas_id = ($("rNasId") ? $("rNasId").value : "").trim();
-  r.theme = APP.theme;
-  r.taille = APP.taille;
-  r.matieres = {}; r.avance_mat = {};
-  delete r.pdf;
-  document.querySelectorAll('[data-r="mat"]').forEach(b => r.matieres[b.dataset.c] = b.getAttribute("aria-pressed") === "true");
-  document.querySelectorAll('[data-r="av"]').forEach(i => r.avance_mat[i.dataset.c] = Math.max(0, Math.min(20, +i.value || 0)));
-  message("msgSauver", "att", "Enregistrement…");
-  const res = await api().sauver_reglages(r);
-  if (res && res.erreur) message("msgSauver", "err", res.erreur);
-  else {
-    REG = r;
-    message("msgSauver", "ok", "Réglages enregistrés.");
-    $("msgMat").hidden = true;
-    setTimeout(() => { $("msgSauver").hidden = true; }, 4000);
+  clearTimeout(T_GARDE);
+  if (!Object.keys(CHANGES).length) return;
+  const d = CHANGES;
+  CHANGES = {};
+  let r;
+  try { r = await api().regler(d); } catch (e) { r = {erreur: String(e)}; }
+  if (r && r.erreur) CHANGES = Object.assign(d, CHANGES);
+  const p = $("garde");
+  p.className = r && r.erreur ? "err" : "";
+  p.textContent = r && r.erreur ? "Réglage non enregistré : " + r.erreur : "Enregistré";
+  p.hidden = false;
+  clearTimeout(T_PASTILLE);
+  T_PASTILLE = setTimeout(() => { p.hidden = true; }, r && r.erreur ? 8000 : 1800);
+}
+const SIMPLES = {rModele: "modele", rVoc: "vocabulaire", rApp: "app_audio", rNasLien: "nas_lien", rNasId: "nas_id"};
+function saisie(ev){
+  const c = ev.target, delai = ev.type === "input" ? 700 : 0;
+  if (SIMPLES[c.id]) garder(SIMPLES[c.id], c.value.trim(), delai);
+  else if (c.dataset && c.dataset.r === "av"){
+    const a = {};
+    document.querySelectorAll('[data-r="av"]').forEach(i => a[i.dataset.c] = Math.max(0, Math.min(20, +i.value || 0)));
+    garder("avance_mat", a, delai);
   }
 }
+document.addEventListener("input", saisie);
+document.addEventListener("change", saisie);
+
 async function sauverCompte(){
   const e = $("rEmail").value.trim(), m = $("rMdp").value;
   if (!e){ message("msgCompte", "err", "Il manque l'adresse du site."); return; }
