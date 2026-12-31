@@ -2833,6 +2833,24 @@ class Api:
             return {"absent": True}
         return {"version": maj.fiche_locale().get("version", "?"), **maj.ETAT}
 
+    def maj_redemarrer(self):
+        """Ferme l'application et la rouvre avec la version qui vient d'être installée."""
+        if self._debut_direct or self._occupe or maj.ETAT.get("phase") != "prete":
+            return {"ok": False}
+        try:
+            if not maj.preparer_redemarrage(bundle_app()):
+                return {"ok": False}
+        except Exception as e:
+            log.warning("Redémarrage : %s", e)
+            return {"ok": False}
+        threading.Timer(0.8, lambda: os._exit(0)).start()
+        return {"ok": True}
+
+    def maj_continuer(self):
+        """La personne n'attend pas : la mise à jour servira la prochaine fois."""
+        self._maj_vue = True
+        return True
+
     # --- Synchronisation avec le NAS (tout le travail est dans synchro.py) ---
     def synchro_etat(self):
         if synchro is None:
@@ -4535,6 +4553,11 @@ if __name__ == "__main__":
 
     def entretien():
         """Au lancement : nommer les cours du nouveau format, puis rattraper ce que le site a publié."""
+        # Rien ne démarre pendant une mise à jour : l'application va peut-être redémarrer.
+        for _ in range(1200):
+            if maj is None or getattr(api, "_maj_vue", False):
+                break
+            time.sleep(0.5)
         try:
             renommer_anciens()
         except Exception:

@@ -413,6 +413,7 @@ footer #statut{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
   <div class="quoi">Tes cours, enregistr&eacute;s et mis en texte sur ce Mac.</div>
   <div class="prog"><div class="lib"><span id="demEtape">Pr&eacute;paration&hellip;</span></div>
     <div class="piste"><div class="jauge inconnu"></div></div></div>
+  <button class="b" id="bPasAttendre" style="display:none;margin-top:18px">Continuer sans attendre</button>
 </div></div>
 
 <header>
@@ -725,7 +726,7 @@ footer #statut{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
   <div class="bloc">
     <h2 id="tMaj"></h2>
     <div class="sous">&Agrave; chaque lancement, l'application compare sa version &agrave; celle de GitHub et installe
-      la plus r&eacute;cente. Elle sert au lancement suivant.</div>
+      la plus r&eacute;cente, puis red&eacute;marre toute seule.</div>
     <div class="msg" id="majEtat" hidden></div>
   </div>
 
@@ -1834,6 +1835,37 @@ async function tic(){
    Démarrage
    ============================================================ */
 let LANCE = false;
+async function majAuDepart(){
+  // La mise à jour passe avant tout le reste. Sans réseau, on n'attend pas plus de 10 secondes.
+  const dodo = ms => new Promise(r => setTimeout(r, ms));
+  const b = $("bPasAttendre"), t0 = Date.now();
+  let continuer = false;
+  b.onclick = () => { continuer = true; };
+  $("demEtape").textContent = "Recherche d'une mise à jour…";
+  try {
+    while (!continuer){
+      const e = await api().maj_etat();
+      if (e.absent || !e.phase || e.phase === "finie") break;
+      if (e.phase === "cherche" && Date.now() - t0 > 10000) break;
+      if (e.phase === "installe"){
+        $("demEtape").textContent = "Installation de la version " + e.nouvelle
+          + "… L'application va redémarrer toute seule.";
+        b.style.display = "";
+      }
+      if (e.phase === "prete"){
+        const r = await api().maj_redemarrer();
+        if (!r || !r.ok) break;
+        b.style.display = "none";
+        $("demEtape").textContent = "Redémarrage avec la version " + e.nouvelle + "…";
+        await dodo(60000);
+        break;
+      }
+      await dodo(400);
+    }
+  } catch (x) {}
+  b.style.display = "none";
+  try { await api().maj_continuer(); } catch (x) {}
+}
 async function demarrer(){
   if (LANCE) return;
   LANCE = true;
@@ -1849,6 +1881,8 @@ async function demarrer(){
     APP.autres = !!r.autres;
     appliquerApparence();
   } catch (e) {}
+
+  await majAuDepart();
 
   $("demEtape").textContent = "Liste des cours du site…";
   for (const p of [1, 2, 3]) await pageR(p).catch(() => {});

@@ -1,11 +1,11 @@
 {
- "version": "1.3",
+ "version": "1.4",
  "date": "2026-12-31",
  "fichiers": {
-  "app.py": "6a98700a50c230d89e175e28dd0ecda53d36f58b7c4a655f2bff9395363eea80",
-  "ui.html": "d553becc906133cbcfa3cd9369b9beff4b3b9440cf7f13f9ee6d4ef024457d49",
-  "synchro.py": "3639bc373cf52a91bea3260bfdbe408d217dce24a410322d0d4ac4b8c20d84ca",
-  "maj.py": "d9b9f210b47d8f917d364360abdf032874989aa79f3d653e34d6627c672ac449",
-  "LISEZ-MOI.md": "2557dfa8141d7ca31d3df948330d2448ad33527209276eff781981727aeea1ff"
+  "app.py": "a9028ea9d4e1775dd816bbbe2ae883cd1c39fb373f5526725ad3b73c0711f4ef",
+  "ui.html": "033856856d44a734e9998a5332f86bcc74bce4ffb8875ed7137a32ddc7bdabc8",
+  "synchro.py": "4a2589a7ed2b0b850f828b3cc1d3ed7ac973864771a234c44fe722c758deec7a",
+  "maj.py": "30e1aaa3ec474bb4d7f9425e2e2b2eeaab64c4fb3edfdacc8ed217207cdb676c",
+  "LISEZ-MOI.md": "47901f7df4750087cd726fb12b14ec080843ff5e62935439684097687323f8a7"
  }
 }

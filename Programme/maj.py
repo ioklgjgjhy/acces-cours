@@ -1,6 +1,7 @@
-"""Accès Cours — mise à jour par GitHub. Version 1.1
+"""Accès Cours — mise à jour par GitHub. Version 1.2
 
-Au lancement : si le dépôt est en avance, sa version est installée. Rien n'est
+Au lancement : si le dépôt est en avance, sa version est installée et
+l'application redémarre. Rien n'est
 jamais envoyé d'ici, donc aucun jeton. C'est le numéro de version.json qui
 décide, jamais la date des fichiers : iCloud et les copies changent les dates.
 """
@@ -16,10 +17,12 @@ GARDE = DONNEES / "anciens-programmes"
 DEPOT = "ioklgjgjhy/acces-cours"
 BRANCHE = "main"
 BRUT = "https://raw.githubusercontent.com"
+API = "https://api.github.com"
 FICHIERS = {"app.py": "Programme/app.py", "ui.html": "Programme/ui.html", "synchro.py": "Programme/synchro.py",
             "maj.py": "Programme/maj.py", "LISEZ-MOI.md": "README.md"}
 FICHE = "version.json"
-ETAT = {"message": "", "ok": True}
+ETAT = {"message": "", "ok": True, "phase": "cherche"}
+REF = {"v": BRANCHE}
 log = logging.getLogger("cours")
 
 
@@ -43,8 +46,20 @@ def fiche_locale():
         return {}
 
 
-def lire_depot(chemin):
-    r = requests.get(f"{BRUT}/{DEPOT}/{BRANCHE}/{chemin}", timeout=30, headers={"Cache-Control": "no-cache"})
+def choisir_version():
+    """Vise l'envoi exact le plus récent : l'adresse générale peut rendre d'anciens fichiers pendant 5 minutes."""
+    REF["v"] = BRANCHE
+    try:
+        r = requests.get(f"{API}/repos/{DEPOT}/commits/{BRANCHE}", timeout=6,
+                         headers={"Accept": "application/vnd.github.sha"})
+        if r.status_code == 200 and re.fullmatch(r"[0-9a-f]{40}", r.text.strip()):
+            REF["v"] = r.text.strip()
+    except requests.RequestException:
+        pass
+
+
+def lire_depot(chemin, delai=30):
+    r = requests.get(f"{BRUT}/{DEPOT}/{REF['v']}/{chemin}", timeout=delai, headers={"Cache-Control": "no-cache"})
     if r.status_code == 404:
         return None
     r.raise_for_status()
@@ -53,10 +68,18 @@ def lire_depot(chemin):
 
 # ---------- Recevoir ----------
 
+def besoins(f):
+    """La liste des outils demandés, en tête d'app.py."""
+    m = re.match(r"# /// script\n(?:#.*\n)*?# ///\n", Path(f).read_text(encoding="utf-8"))
+    return m[0] if m else None
+
+
 def essayer(dossier):
     """Démarre la nouvelle version à blanc : elle doit se charger entièrement avant d'être installée."""
     uv = LOURD / "uv"
-    cmd = [str(uv), "run", "--python", "3.12", "--managed-python"] if uv.exists() else [sys.executable]
+    # Mêmes outils qu'aujourd'hui : on essaie avec l'environnement en place, en quelques secondes.
+    pareil = (SOURCE / "app.py").exists() and besoins(dossier / "app.py") == besoins(SOURCE / "app.py")
+    cmd = [sys.executable] if pareil or not uv.exists() else [str(uv), "run", "--python", "3.12", "--managed-python"]
     p = subprocess.run(cmd + [str(dossier / "app.py"), "--verifier"], capture_output=True, text=True, timeout=1200)
     if p.returncode or "VERSION PRETE" not in p.stdout:
         raise RuntimeError("la nouvelle version ne démarre pas, l'actuelle est gardée (%s)"
@@ -93,21 +116,68 @@ def installer(fiche):
             raise
     finally:
         shutil.rmtree(neuf, ignore_errors=True)
-    dire("version %s installée, elle servira au prochain lancement." % v)
+    dire("version %s installée, elle sert dès le prochain démarrage." % v)
 
 
 def au_lancement():
+    """ETAT["phase"] suit le travail : cherche, installe, prete (à redémarrer), puis finie."""
+    phase = "finie"
     try:
         ici = fiche_locale()
-        b = lire_depot("Programme/" + FICHE)
+        choisir_version()
+        b = lire_depot("Programme/" + FICHE, 8)
         la = json.loads(b) if b else {}
         vi, vl = numero(ici.get("version")), numero(la.get("version"))
         if vl > vi:
             dire("version %s en cours d'installation…" % la["version"])
+            ETAT.update(phase="installe", nouvelle=la["version"])
             installer(la)
+            phase = "prete"
         else:
             dire("à jour, version %s." % ici.get("version", "?"))
     except requests.RequestException:
         dire("GitHub injoignable, nouvel essai au prochain lancement.", False)
     except Exception as e:
         dire(str(e), False)
+    finally:
+        ETAT["phase"] = phase
+
+
+# ---------- Redémarrer ----------
+
+RELANCE = """for i in $(seq 1 60); do kill -0 "$1" 2>/dev/null || break; sleep 0.5; done
+for i in 1 2 3; do
+  sleep 1; "$2" "$3"; sleep 8
+  /usr/bin/pgrep -f 'source/[a]pp.py' >/dev/null && exit 0
+done"""
+
+
+def lanceur_en_cours():
+    """Le numéro du lanceur : l'application n'est vraiment fermée que quand lui aussi a fini."""
+    pid = os.getpid()
+    for _ in range(4):
+        r = subprocess.run(["/bin/ps", "-o", "ppid=", "-o", "command=", "-p", str(pid)], capture_output=True, text=True, timeout=10)
+        parent, _, commande = r.stdout.strip().partition(" ")
+        if "MacOS/lancer" in commande:
+            return pid
+        if not parent.isdigit() or int(parent) <= 1:
+            break
+        pid = int(parent)
+    return os.getpid()
+
+
+def preparer_redemarrage(app, ouvrir="/usr/bin/open"):
+    """Programme la réouverture de l'application. Une seule fois par version : jamais de boucle."""
+    v = fiche_locale().get("version")
+    trace = DONNEES / "maj-redemarrage.json"
+    try:
+        if json.loads(trace.read_text(encoding="utf-8")).get("version") == v:
+            return False
+    except (OSError, ValueError):
+        pass
+    trace.write_text(json.dumps({"version": v}), encoding="utf-8")
+    subprocess.Popen(["/bin/bash", "-c", RELANCE, "relance", str(lanceur_en_cours()), ouvrir, str(app)],
+                     start_new_session=True, cwd="/", stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                     stderr=subprocess.DEVNULL)
+    log.info("Mise à jour : redémarrage avec la version %s", v)
+    return True

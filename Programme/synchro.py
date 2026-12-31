@@ -1,4 +1,4 @@
-"""Accès Cours — synchronisation avec le NAS. Version 1.1
+"""Accès Cours — synchronisation avec le NAS. Version 1.2
 
 Copie dans les deux sens entre « Enregistrements » et le dossier du NAS.
 Règle absolue : aucun fichier de cours n'est jamais supprimé ni écrasé.
@@ -10,7 +10,7 @@ from logging.handlers import RotatingFileHandler
 from pathlib import Path
 from urllib.parse import quote, unquote
 
-VERSION = "1.1"
+VERSION = "1.2"
 MAC = sys.platform == "darwin"
 SOURCE = Path(__file__).resolve().parent
 LOURD = Path(os.environ.get("ACCES_COURS_LOURD") or SOURCE.parent)
@@ -244,6 +244,7 @@ def jour_de(f):
 class Moteur:
     def __init__(self, stop=lambda: False):
         self.stop = stop
+        self.perime = lambda: False
         self.nas = None
         self.mem = lire(MEMOIRE, {})
         self.mem.setdefault("ok", {})
@@ -554,6 +555,9 @@ class Moteur:
         debut, passes, copies = time.time(), 0, 0
         a_faire = sum(t[1].taille for t in travail)
         for i, (sens, f, vieux) in enumerate(travail):
+            if self.perime():
+                reste = True
+                break
             passes += f.taille
             if self.en_pause(f):
                 continue
@@ -689,6 +693,7 @@ def boucle(stop=lambda: False):
     code = os.stat(__file__).st_mtime
     fin = lambda: stop() or not reglages()["actif"]
     m = Moteur(fin)
+    m.perime = lambda: os.stat(__file__).st_mtime != code
     log.info("=== Synchronisation %s démarrée ===", VERSION)
     essai_montage = 0
     try:
@@ -714,11 +719,11 @@ def boucle(stop=lambda: False):
                 log.exception("Passage interrompu")
                 m.dire(phase="attente", message="Passage interrompu, nouvel essai dans une minute (%s)" % e)
             for _ in range(attente):
-                if fin():
+                if fin() or m.perime():
                     break
                 time.sleep(1)
                 m.dire(forcer=False)
-            if os.stat(__file__).st_mtime != code:
+            if m.perime():
                 log.info("Programme mis à jour : redémarrage")
                 return "relancer"
     finally:
