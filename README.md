@@ -1,4 +1,4 @@
-# Accès Cours — version 1.0
+# Accès Cours — version 1.2
 
 Outil local pour Mac : récupère les cours en replay du lycée, en sort le son,
 en fait un document Word, et range le tout par matière.
@@ -45,6 +45,19 @@ Les identifiants sont rangés dans le trousseau du Mac, jamais dans un fichier.
 Le bouton **Affichage**, en haut à droite, donne le fond clair ou sombre, la
 taille du texte, une police adaptée à la dyslexie, et l'accès au second espace
 (École du Louvre).
+
+## Synchronisation avec le NAS
+
+Dans Réglages, « Synchroniser avec le NAS » recopie les cours dans les deux sens,
+même fenêtre fermée. Rien n'est jamais supprimé. Un fichier remplacé est rangé dans
+« Anciennes versions », dans un dossier à la date du jour. Chaque copie est vérifiée
+deux fois, trois au moindre doute ; ce qui échoue va dans « Transfert erreur ».
+
+## Mises à jour
+
+À chaque lancement, l'application compare son numéro de version à celui du dépôt et
+installe la plus récente, après l'avoir démarrée à blanc. L'ancienne est gardée. L'application
+n'envoie jamais rien sur GitHub.
 
 ## Sécurité
 
