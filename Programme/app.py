@@ -24,6 +24,25 @@ from zoneinfo import ZoneInfo
 
 import requests
 
+# Le lanceur ne met en place qu'app.py et ui.html : les autres fichiers suivent le même chemin ici.
+for _nom in ("synchro.py", "maj.py", "version.json"):
+    try:
+        _la = Path(__file__).resolve().parent / _nom
+        _neuf = Path(os.environ.get("ACCES_COURS_PROG") or _la.parent) / _nom
+        if _neuf != _la and _neuf.stat().st_blocks and (
+                not _la.exists() or _neuf.stat().st_mtime > _la.stat().st_mtime):
+            shutil.copy2(_neuf, _la)
+    except OSError:
+        pass
+try:
+    import synchro
+except ImportError:
+    synchro = None      # synchro.py absent : tout le reste fonctionne
+try:
+    import maj
+except ImportError:
+    maj = None
+
 # Le code peut tourner depuis une copie hors d'iCloud : le dossier des cours
 # est alors indiqué par le lanceur. Sans cela, c'est celui du fichier.
 SOURCE = Path(__file__).resolve().parent
@@ -778,6 +797,15 @@ def nom_du_replay(rec):
     return b
 
 
+SESSION = requests.Session()
+SESSION.headers["User-Agent"] = "Acces-Cours"
+try:
+    from requests.adapters import HTTPAdapter
+    SESSION.mount("https://", HTTPAdapter(pool_connections=8, pool_maxsize=16))
+except Exception:
+    pass
+
+
 def telecharger(rec, prog, annule=None):
     b = nom_du_replay(rec)
     audio = chemin_cours(b, "m4a", rec["mat"], creer=True)
@@ -786,7 +814,7 @@ def telecharger(rec, prog, annule=None):
         log.info("Audio déjà présent : %s", audio.name)
         return audio
     tmp = base.with_suffix(".webm.part")
-    url = f"{rec.get('site') or SITE}/presentation/{rec['id']}/video/webcams.webm"
+    url = source_audio(rec)
     log.info("Téléchargement : %s", url)
     t0 = time.time()
     with requests.get(url, stream=True, timeout=60) as r:
@@ -812,6 +840,27 @@ def telecharger(rec, prog, annule=None):
     return audio
 
 
+def source_audio(rec):
+    """L'adresse la plus légère qui porte le son du cours.
+
+    La vidéo de la webcam contient l'image, qu'on jette aussitôt. Si le
+    serveur publie aussi le son seul, on le prend : c'est beaucoup moins
+    lourd à télécharger. Sinon on reprend la vidéo, comme avant."""
+    racine = f"{rec.get('site') or SITE}/presentation/{rec['id']}"
+    for bout in ("audio/audio.webm", "audio/audio.ogg", "audio/audio.m4a",
+                 "video/podcast.webm"):
+        try:
+            r = SESSION.head(f"{racine}/{bout}", timeout=12, allow_redirects=True)
+            if r.status_code == 200:
+                taille = int(r.headers.get("content-length", 0))
+                log.info("Son seul disponible (%s, %.0f Mo) : on évite la vidéo",
+                         bout, taille / 1e6)
+                return f"{racine}/{bout}"
+        except Exception:
+            pass
+    return f"{racine}/video/webcams.webm"
+
+
 def telecharger_pdf(rec, prog, annule=None, base=None):
     import pymupdf
     sortie = chemin_cours(base or nom_du_replay(rec), "pdf", rec["mat"], creer=True)
@@ -830,22 +879,44 @@ def telecharger_pdf(rec, prog, annule=None, base=None):
     if not liens:
         log.info("Aucun document projeté dans %s", rec["id"])
         return None
+    # Les pages étaient récupérées une par une, chacune avec une nouvelle
+    # connexion. On garde une seule connexion et on les demande en parallèle :
+    # c'est le réseau qui attendait, pas la machine.
+    from concurrent.futures import ThreadPoolExecutor
+    t0 = time.time()
+    pages = [None] * len(liens)
+
+    def une_page(i_lien):
+        i, lien = i_lien
+        try:
+            r = SESSION.get(f"{racine}/{lien}", timeout=60)
+            return i, (r.content if len(r.content) >= 400 else None)
+        except Exception as e:
+            log.warning("Page %s ignorée : %s", lien.rsplit("/", 1)[-1], e)
+            return i, None
+
+    faites = 0
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        for i, contenu in pool.map(une_page, [(i, l) for i, (_, _, l) in enumerate(liens)]):
+            if annule and annule():
+                raise Annulation()
+            pages[i] = contenu
+            faites += 1
+            prog("Téléchargement du PDF", faites / len(liens))
+    log.info("PDF : %d page(s) récupérée(s) en %.1f s", len(liens), time.time() - t0)
+
     doc = pymupdf.open()
     gardees = 0
-    for i, (_, _, lien) in enumerate(liens):
-        if annule and annule():
-            doc.close()
-            raise Annulation()
-        prog("Téléchargement du PDF", (i + 1) / len(liens))
+    prog("Téléchargement du PDF — assemblage", None)
+    for svg in pages:
+        if svg is None:
+            continue
         try:
-            svg = requests.get(f"{racine}/{lien}", timeout=60).content
-            if len(svg) < 400:
-                continue
             page = pymupdf.open("svg", svg)
             doc.insert_pdf(pymupdf.open("pdf", page.convert_to_pdf()))
             gardees += 1
         except Exception as e:
-            log.warning("Page %s ignorée : %s", lien.rsplit("/", 1)[-1], e)
+            log.warning("Page illisible, ignorée : %s", e)
     if not gardees:
         doc.close()
         log.info("Toutes les pages projetées étaient vides")
@@ -1402,6 +1473,66 @@ def ecrire_etat_auto(d):
             ETAT_AUTO.write_text(json.dumps(d))
     except OSError:
         pass
+
+
+AGENT_SYNCHRO = "fr.transcription-cours.synchro"
+PLIST_SYNCHRO = Path.home() / "Library/LaunchAgents" / f"{AGENT_SYNCHRO}.plist"
+
+
+def installer_synchro(actif):
+    """À l'ouverture de session, puis toutes les demi-heures, relance la synchronisation si elle ne tourne plus.
+    On passe par « open » : lancé directement, macOS refuse au programme l'accès au Bureau."""
+    if sys.platform != "darwin":
+        return
+    app = bundle_app()
+    ordre = ("sleep 60; /usr/bin/pgrep -f 'source/[a]pp.py|source/[s]ynchro.py' >/dev/null "
+             "|| exec /usr/bin/open -g -j -a \"$0\" --args --sync")
+    plist = {"Label": AGENT_SYNCHRO, "ProgramArguments": ["/bin/bash", "-c", ordre, str(app)],
+             "RunAtLoad": True, "StartInterval": 1800}
+    if actif:
+        try:
+            with open(PLIST_SYNCHRO, "rb") as f:
+                if plistlib.load(f) == plist:
+                    return
+        except Exception:
+            pass
+    subprocess.run(["launchctl", "bootout", f"gui/{os.getuid()}/{AGENT_SYNCHRO}"], capture_output=True)
+    PLIST_SYNCHRO.unlink(missing_ok=True)
+    if not actif:
+        return
+    PLIST_SYNCHRO.parent.mkdir(parents=True, exist_ok=True)
+    with open(PLIST_SYNCHRO, "wb") as f:
+        plistlib.dump(plist, f)
+    p = subprocess.run(["launchctl", "bootstrap", f"gui/{os.getuid()}", str(PLIST_SYNCHRO)],
+                       capture_output=True, text=True)
+    log.info("Relance automatique de la synchronisation : %s", p.stderr.strip() or "OK")
+
+
+_VEILLE_SYNCHRO = {"on": False}
+
+
+def veiller_synchro():
+    """Tant que l'application est ouverte, garde la synchronisation en marche."""
+    if synchro is None or _VEILLE_SYNCHRO["on"]:
+        return
+    _VEILLE_SYNCHRO["on"] = True
+
+    def veiller():
+        ici = False
+        while True:
+            try:
+                if synchro.reglages()["actif"] and not synchro.tourne():
+                    # Si macOS refuse les dossiers au programme détaché, l'application s'en charge elle-même.
+                    ici = ici or synchro.lire(synchro.ETAT, {}).get("phase") == "interdit"
+                    if ici:
+                        log.info("Synchronisation tenue par l'application elle-même")
+                        synchro.boucle()
+                    else:
+                        synchro.lancer_fond()
+            except Exception:
+                log.exception("Veille de la synchronisation")
+            time.sleep(20)
+    threading.Thread(target=veiller, daemon=True).start()
 
 
 STOP_AUTO = "stop-auto"
@@ -2696,6 +2827,58 @@ class Api:
 
     # Rien ne quitte le Mac sans toi. Les deux fonctions qui pouvaient effacer
     # un enregistrement sont tenues par ce verrou, actif par défaut.
+    # --- Mise à jour par GitHub (tout le travail est dans maj.py) ---
+    def maj_etat(self):
+        if maj is None:
+            return {"absent": True}
+        return {"version": maj.fiche_locale().get("version", "?"), **maj.ETAT}
+
+    # --- Synchronisation avec le NAS (tout le travail est dans synchro.py) ---
+    def synchro_etat(self):
+        if synchro is None:
+            return {"absent": True}
+        e = synchro.lire(synchro.ETAT, {})
+        e.update(actif=synchro.reglages()["actif"], tourne=synchro.tourne(),
+                 age=round(time.time() - e.get("quand", 0)))
+        return e
+
+    def synchro_basculer(self, actif):
+        if synchro is None:
+            return {"erreur": "Le fichier synchro.py manque dans le programme."}
+        synchro.regler(actif=bool(actif))
+        log.info("Synchronisation NAS : %s", "activée" if actif else "coupée")
+        try:
+            installer_synchro(bool(actif))
+            if actif:
+                veiller_synchro()
+        except Exception as e:
+            log.exception("Synchronisation NAS")
+            return {"erreur": str(e)}
+        return {"ok": True}
+
+    def synchro_apercu(self):
+        """Compte ce qui serait copié. Ne copie rien."""
+        try:
+            p = subprocess.run([sys.executable, str(SOURCE / "synchro.py"), "--apercu"],
+                               capture_output=True, text=True, timeout=600)
+            return json.loads(p.stdout)
+        except Exception as e:
+            log.warning("Aperçu de la synchronisation : %s", e)
+            return {"nas": False, "message": "Vérification impossible : %s" % e}
+
+    def synchro_ouvrir(self, quoi):
+        if quoi == "journal":
+            f = synchro.JOURNAL
+        elif quoi == "nas":
+            d = synchro.lire(synchro.ETAT, {}).get("dossier")
+            f = Path(d) / synchro.ERREURS if d else Path("/introuvable")
+        else:
+            f = RACINE / synchro.ERREURS
+        if not f.exists():
+            return {"ok": "Rien à montrer : aucune erreur." if quoi != "journal" else "Le journal est encore vide."}
+        subprocess.run(["open"] + (["-e"] if quoi == "journal" else []) + [str(f)])
+        return {}
+
     def _verrou(self):
         return lire_reglages().get("jamais_supprimer", True)
 
@@ -2780,8 +2963,17 @@ class Api:
                              (louvre_js("location.pathname") or "?")[:60],
                              (louvre_js("String(window.M&&M.cfg?M.cfg.userId:'pas de M')") or "?"))
                 time.sleep(2)
-            if not vu and louvre_connexion_auto():
-                vu = True
+            # L'interface réessaie toutes les cinq secondes : sans ce garde,
+            # chaque réessai relancerait une connexion par-dessus la
+            # précédente et la fenêtre reviendrait sans cesse devant.
+            if not vu and not AUTO_TENTE["fait"] and not AUTO_TENTE["en_cours"]:
+                AUTO_TENTE["en_cours"] = True
+                try:
+                    if louvre_connexion_auto():
+                        vu = True
+                finally:
+                    AUTO_TENTE["en_cours"] = False
+                    AUTO_TENTE["fait"] = True
             if not vu:
                 # Dernier recours : on montre Chrome sur la page de connexion,
                 # sinon personne ne voit ce qu'on attend. Une seule fois : on
@@ -2800,6 +2992,7 @@ class Api:
             return {"erreur": str(e)}
         ESPACE = "louvre"
         MONTRE_CONNEXION["fait"] = False
+        AUTO_TENTE["fait"] = False
         self._recs = {}
         self._etats = {}
         try:
@@ -3033,6 +3226,21 @@ class Api:
         p = Path(d)
         nom = next((x for x in p.parts if x not in ("/", "Volumes")), p.name) if "/Volumes/" in str(p) else p.name
         return {"nom": nom, "branche": dossier_archive() is not None}
+
+    def ouvrir_lien(self, url):
+        """Ouvre une adresse web dans le navigateur. Rien d'autre : on vérifie
+        que c'est bien une adresse web avant de la passer au système."""
+        u = (url or "").strip()
+        if not (u.startswith("https://") or u.startswith("http://")):
+            return {"erreur": "Ce n'est pas une adresse web (elle doit commencer par https)."}
+        if any(c in u for c in " \t\n\r\"'"):
+            return {"erreur": "Cette adresse contient des caractères qui n'ont rien à y faire."}
+        try:
+            subprocess.run(["open", u], check=True)
+            log.info("Ouverture du lien : %s", u[:80])
+            return {"ok": True}
+        except Exception as e:
+            return {"erreur": str(e)}
 
     def ouvrir_dossier_archive(self):
         c = dossier_archive()
@@ -3558,17 +3766,46 @@ JS_LOUVRE_CONNECTE = """
 })()
 """
 
+JS_LOUVRE_MES_COURS = """
+(function(){
+  var o=[],v={},a=document.querySelectorAll('a[href*="/course/view.php?id="]');
+  for(var i=0;i<a.length;i++){
+    var u=a[i].href.split('#')[0].split('&')[0];
+    var t=(a[i].textContent||'').trim().replace(/\\s+/g,' ');
+    if(v[u]||!t)continue; v[u]=1; o.push({url:u,titre:t.slice(0,80)});
+  }
+  return JSON.stringify(o)})()
+"""
+
 JS_LOUVRE_SECTIONS = """
-(function(){var o=[],v={},a=document.querySelectorAll('a[href*="/course/section.php?id="]');
+(function(){var o=[],v={};
+var a=document.querySelectorAll('a[href*="/course/section.php?id="], a[href*="/course/view.php"][href*="section="]');
 for(var i=0;i<a.length;i++){var u=a[i].href.split('#')[0];if(!v[u]){v[u]=1;o.push(u)}}
 return JSON.stringify(o)})()
 """
 
 # On ne lit que le contenu du cours : ailleurs traînent des liens qui n'en sont
 # pas, comme le sélecteur de langue du pied de page.
+JS_LOUVRE_TUILE_REPLAY = """
+(function(){
+  var c = document.querySelectorAll('.tile, .tile-clickable, [data-section], .coursesectiontile,'
+        + ' .section-title, .sectionname, li.section, a, button, div[role=button]');
+  for (var i = 0; i < c.length; i++) {
+    var t = (c[i].innerText || '').trim();
+    if (t.length < 4 || t.length > 60) continue;
+    if (/replay/i.test(t)) {
+      var z = c[i].querySelector('a, button') || c[i];
+      z.click();
+      return 'tuile « ' + t.slice(0, 40) + ' » ouverte';
+    }
+  }
+  return 'pas de tuile replay';
+})()
+"""
+
 JS_LOUVRE_SEANCES = """
 (function(){
-  var z=document.querySelector('.course-content')||document.body,o=[],v={};
+  var z=document.body,o=[],v={};
   var a=z.querySelectorAll('a[href*="/mod/ubicast/view.php"]');
   for(var i=0;i<a.length;i++){
     var id=new URL(a[i].href).searchParams.get('id');
@@ -3710,6 +3947,7 @@ def louvre_ouvrir(url, pause=5, montrer=False):
 FENETRE = None          # la fenêtre de l'application, pour la renommer
 ATTENTE_CLIC = {"on": False}
 MONTRE_CONNEXION = {"fait": False}   # la fenêtre de connexion ne s'impose qu'une fois
+AUTO_TENTE = {"fait": False, "en_cours": False}   # une seule tentative automatique par séance
 
 
 def louvre_attente_clic(oui):
@@ -3765,6 +4003,23 @@ JS_MS_ETAPE = """
   if (document.querySelector('input[name=loginfmt]:not([type=hidden])')) return 'email';
   var t = document.body ? document.body.innerText : '';
   if (/rester connect|stay signed in/i.test(t)) return 'rester';
+  var pol = document.querySelector('[data-region=policy-footer] a, .policy-footer a');
+  if (!pol) {
+    var dl = document.querySelectorAll('a, button');
+    for (var k = 0; k < dl.length; k++) {
+      var dt = (dl[k].innerText || '').trim().toLowerCase();
+      if (dt === 'continuer' && /politique/i.test(document.body.innerText)) { pol = dl[k]; break; }
+    }
+  }
+  if (pol) return 'politiques';
+  var ll = document.querySelectorAll('.potentialidplist a, .login-identityproviders a, a');
+  for (var i = 0; i < ll.length; i++) {
+    var h = (ll[i].getAttribute('href') || '').toLowerCase();
+    var x = (ll[i].innerText || '').toLowerCase();
+    if (h.indexOf('auth/oauth2') >= 0 || h.indexOf('auth/oidc') >= 0
+        || h.indexOf('auth/saml2') >= 0 || h.indexOf('auth/cas') >= 0
+        || /portail d.authentification|microsoft|office ?365|azure/.test(x)) return 'microsoft';
+  }
   if (document.querySelector('input[name=username], input#username')
       && document.querySelector('input[type=password]')) return 'moodle';
   return 'rien';
@@ -3798,6 +4053,34 @@ JS_MS_RESTER = """
 """
 
 # Le formulaire ordinaire de Moodle, au cas où le portail serait contourné.
+JS_LOUVRE_MICROSOFT = """
+(function(){
+  var liens = document.querySelectorAll('.potentialidplist a, .login-identityproviders a, a');
+  for (var i = 0; i < liens.length; i++) {
+    var l = liens[i];
+    var h = (l.getAttribute('href') || '').toLowerCase();
+    var t = (l.innerText || '').toLowerCase();
+    if (h.indexOf('auth/oauth2') >= 0 || h.indexOf('auth/oidc') >= 0
+        || h.indexOf('auth/saml2') >= 0 || h.indexOf('auth/cas') >= 0
+        || /portail d.authentification|microsoft|office ?365|azure/.test(t)) {
+      l.click(); return 'bouton « ' + (l.innerText || '?').trim().slice(0, 40) + ' » cliqué';
+    }
+  }
+  return 'pas de bouton de portail';
+})()
+"""
+
+JS_LOUVRE_POLITIQUES = """
+(function(){
+  var dl = document.querySelectorAll('[data-region=policy-footer] a, .policy-footer a, a, button');
+  for (var k = 0; k < dl.length; k++) {
+    var t = (dl[k].innerText || '').trim().toLowerCase();
+    if (t === 'continuer' || t === 'accepter' || t === "j'accepte") { dl[k].click(); return 'bandeau fermé'; }
+  }
+  return 'pas de bandeau';
+})()
+"""
+
 JS_MOODLE_REMPLIR = """
 (function(){
   var a = %s, b = %s;
@@ -3851,31 +4134,57 @@ def louvre_connexion_auto():
         log.info("Pas d'identifiants enregistrés pour l'École du Louvre.")
         return False
     louvre_ouvrir(LOUVRE + "/login/index.php", 4)
-    fait_email = fait_mdp = False
+    fait = {"email": False, "mdp": False, "microsoft": False, "moodle": False}
+    vide = politiques = 0
     for tour in range(25):
         if louvre_connecte():
             log.info("Reconnexion au Louvre réussie.")
             return True
         etape = louvre_js(JS_MS_ETAPE, "rien")
-        if etape == "email" and not fait_email:
+        attente = 2
+        if etape == "politiques" and politiques < 2:
+            # Le bandeau des politiques recouvre les boutons : il faut le
+            # fermer avant de pouvoir cliquer quoi que ce soit. Deux essais,
+            # pas plus : sinon on y passerait la boucle entière.
+            politiques += 1
+            log.info("Portail : %s", louvre_js(JS_LOUVRE_POLITIQUES, ""))
+            attente = 2
+        elif etape == "microsoft" and not fait["microsoft"]:
+            # Le Louvre passe par son « Portail d'authentification » : c'est
+            # ce bouton qu'il faut suivre, pas la « Connexion manuelle ».
+            fait["microsoft"] = True
+            log.info("Portail : %s", louvre_js(JS_LOUVRE_MICROSOFT, ""))
+            attente = 5
+        elif etape == "email" and not fait["email"]:
+            fait["email"] = True
             log.info("Portail : identifiant — %s",
                      louvre_js(JS_MS_POSER % (json.dumps(email), json.dumps("loginfmt")), ""))
-            fait_email = True
-        elif etape == "mdp" and not fait_mdp:
+            attente = 4
+        elif etape == "mdp" and not fait["mdp"]:
+            fait["mdp"] = True
             log.info("Portail : mot de passe — %s",
                      louvre_js(JS_MS_POSER % (json.dumps(mdp), json.dumps("passwd")), ""))
-            fait_mdp = True
+            attente = 5
         elif etape == "rester":
             log.info("Portail : rester connecté — %s", louvre_js(JS_MS_RESTER, ""))
-        elif etape == "moodle":
+            attente = 4
+        elif etape == "moodle" and not fait["moodle"] and not fait["microsoft"]:
+            # Une seule fois, et seulement faute de bouton Microsoft : renvoyer
+            # ce formulaire en boucle coupe la navigation et ne mène nulle part.
+            fait["moodle"] = True
             log.info("Formulaire Moodle — %s",
                      louvre_js(JS_MOODLE_REMPLIR % (json.dumps(email), json.dumps(mdp)), ""))
+            attente = 5
         elif etape == "rien" and tour < 3:
             log.info("Portail : %s", louvre_js(JS_LOUVRE_PORTAIL, ""))
-        time.sleep(2)
-        # une fois posé, l'écran change : on laisse la page se faire
-        if fait_email and not fait_mdp:
-            time.sleep(1)
+        else:
+            # Rien à faire sur cet écran : soit la page charge, soit on tourne
+            # en rond. Au bout de six tours muets, on arrête de patienter.
+            vide += 1
+            if vide >= 6:
+                log.info("Le portail ne bouge plus (étape=%s) : on laisse la main.", etape)
+                break
+        time.sleep(attente)
     louvre_ouvrir(louvre_cours_url() or LOUVRE + "/my/", 4)
     for _ in range(6):
         if louvre_connecte():
@@ -3898,21 +4207,45 @@ def louvre_attendre_connexion(secondes=180, dire=None):
     return False
 
 
-def louvre_seances():
-    """Toutes les séances publiées, lues section par section."""
-    url = louvre_cours_url()
-    if not url:
-        raise RuntimeError("L'adresse du cours n'est pas renseignée dans les réglages.")
+def louvre_mes_cours():
+    """Les cours où la personne est inscrite, lus sur sa page d'accueil.
+
+    L'adresse d'un cours change à chaque année : on ne la devine pas, on la
+    demande au site."""
+    out = []
+    for page in ("/", "/my/courses.php", "/my/"):
+        louvre_ouvrir(LOUVRE + page, 5)
+        try:
+            out = json.loads(louvre_js(JS_LOUVRE_MES_COURS, "[]") or "[]")
+        except Exception:
+            out = []
+        if out:
+            break
+    log.info("École du Louvre : %d cours inscrit(s) — %s", len(out),
+             " | ".join(c["titre"][:40] for c in out[:6]) or "aucun")
+    return out
+
+
+def louvre_seances_de(url):
+    """Les séances publiées sur la page d'un cours, section par section."""
     louvre_ouvrir(url, 6)
     if not louvre_connecte():
-        raise RuntimeError("Safari n'est pas connecté au site de l'École du Louvre.")
+        raise RuntimeError("Chrome n'est pas connecté au site de l'École du Louvre.")
     try:
         sections = json.loads(louvre_js(JS_LOUVRE_SECTIONS, "[]") or "[]")
     except Exception:
         sections = []
+    if not sections:
+        sections = [url]
     out, vus = [], set()
-    for s in sections:
-        louvre_ouvrir(s, 4)
+    for sec in sections:
+        louvre_ouvrir(sec, 4)
+        # Les cours présentés en tuiles ne chargent leur contenu qu'au clic.
+        if not json.loads(louvre_js(JS_LOUVRE_SEANCES, "[]") or "[]"):
+            r = louvre_js(JS_LOUVRE_TUILE_REPLAY, "")
+            if r and "ouverte" in r:
+                log.info("École du Louvre : %s", r)
+                time.sleep(3)
         try:
             for r in json.loads(louvre_js(JS_LOUVRE_SEANCES, "[]") or "[]"):
                 if r["id"] not in vus:
@@ -3920,6 +4253,38 @@ def louvre_seances():
                     out.append(r)
         except Exception:
             pass
+    return out
+
+
+def louvre_seances():
+    """Toutes les séances publiées. Si l'adresse enregistrée ne donne rien,
+    on cherche tout seul dans les cours de la personne et on retient celui
+    qui porte les séances : l'adresse change à chaque année scolaire."""
+    url = louvre_cours_url()
+    out = []
+    if url:
+        out = louvre_seances_de(url)
+    if not out:
+        if url:
+            log.info("École du Louvre : rien sur le cours enregistré — titre=%s | début=%s",
+                     (louvre_js("document.title", "?") or "?")[:70],
+                     (louvre_js("(document.querySelector('#region-main')||document.body)"
+                                ".innerText.replace(/\\s+/g,' ').slice(0,160)", "?") or "?"))
+        for c in louvre_mes_cours()[:8]:
+            if c["url"].split("&")[0] == (url or "").split("&")[0]:
+                continue
+            trouve = louvre_seances_de(c["url"])
+            if trouve:
+                log.info("École du Louvre : séances trouvées dans « %s » — "
+                         "adresse retenue : %s", c["titre"], c["url"])
+                try:
+                    r = lire_reglages()
+                    r["louvre_cours"] = c["url"]
+                    ecrire_reglages(r)
+                except Exception as e:
+                    log.info("L'adresse n'a pas pu être enregistrée : %s", e)
+                out = trouve
+                break
     log.info("École du Louvre : %d séance(s) en ligne", len(out))
     return out
 
@@ -4129,6 +4494,16 @@ if __name__ == "__main__":
         if essai:
             effacer_essai()
         sys.exit(0)
+    if "--verifier" in sys.argv:
+        import webview  # noqa: F401
+        if synchro is None or maj is None or not (SOURCE / "ui.html").stat().st_size:
+            sys.exit(1)
+        print("VERSION PRETE")
+        sys.exit(0)
+    if "--sync" in sys.argv:
+        if synchro:
+            synchro.lancer_fond()
+        sys.exit(0)
     import platform
     log.info("=== Démarrage — macOS %s, %s, Python %s ===", platform.mac_ver()[0], platform.machine(),
              platform.python_version())
@@ -4138,6 +4513,14 @@ if __name__ == "__main__":
     api.nettoyer()
     ranger_existants()
     verifier_auto()
+    if synchro and synchro.reglages()["actif"]:
+        try:
+            installer_synchro(True)
+        except Exception:
+            log.exception("Relance automatique de la synchronisation")
+        veiller_synchro()
+    if maj:
+        threading.Thread(target=maj.au_lancement, daemon=True).start()
 
     def entretien():
         """Au lancement : nommer les cours du nouveau format, puis rattraper ce que le site a publié."""
