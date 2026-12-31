@@ -1721,7 +1721,7 @@ function majFile(e){
   const b = $("fileP");
   if (!b) return;
   const n = e.restant || 0, total = e.lotTotal || 0, faits = e.lotFaits || 0;
-  const actif = !!(n || e.courant);
+  const nas = e.nas || null, tache = !!(n || e.courant), actif = tache || !!nas;
   b.classList.toggle("montre", actif);
   if (!actif){
     if (TACHE_OUVERT) plierTache();
@@ -1730,15 +1730,19 @@ function majFile(e){
   $("fileIcone").innerHTML = I.sablier;
   $("fileChev").innerHTML = I.haut;
   // pendant une copie vers le disque, on compte les fichiers
-  $("fileCompte").textContent = e.copie
+  const nasMot = nas ? "NAS : " + nas.faits + " sur " + nas.total : "";
+  const nasTemps = !nas ? "" : (nas.reste == null ? "calcul du temps\u2026" : "encore " + duree_texte(nas.reste));
+  $("fileCompte").textContent = !tache ? nasMot : ((e.copie
     ? e.copie.faits + " sur " + e.copie.total + " fichiers"
-    : (total ? faits + " sur " + total : "en cours");
-  $("fileReste").textContent = n ? "\u00b7 encore " + duree_texte(e.attenteS) : "\u00b7 bient\u00f4t fini";
+    : (total ? faits + " sur " + total : "en cours")) + (nas ? " \u00b7 " + nasMot : ""));
+  $("fileReste").textContent = "\u00b7 " + (!tache ? nasTemps
+    : (n ? "encore " + duree_texte(e.attenteS) : "bient\u00f4t fini"));
   const liste = e.file || [];
-  $("fileD").innerHTML =
-    (liste.map(t => `<div>${esc(t.nom)} <span>${esc(t.quoi)}</span></div>`).join("")
+  $("fileD").innerHTML = (nas
+    ? `<div>${esc(nas.message || "Copie avec le NAS")} <span>${esc(nasTemps)}</span></div>` : "")
+    + (!tache ? "" : (liste.map(t => `<div>${esc(t.nom)} <span>${esc(t.quoi)}</span></div>`).join("")
      + (n > liste.length ? `<div><span>et ${n - liste.length} autres\u2026</span></div>` : ""))
-    || `<div><span>Rien d'autre en attente.</span></div>`;
+    || `<div><span>Rien d'autre en attente.</span></div>`);
 }
 
 /* ---------- Fenêtre de confirmation ---------- */

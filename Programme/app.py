@@ -2842,6 +2842,16 @@ class Api:
                  age=round(time.time() - e.get("quand", 0)))
         return e
 
+    def _copie_nas(self):
+        """L'avancement de la copie vers le NAS, pour le bouton du bas. None si rien ne se copie."""
+        if synchro is None or not synchro.reglages()["actif"]:
+            return None
+        e = synchro.lire(synchro.ETAT, {})
+        if e.get("phase") != "copie" or not e.get("total") or time.time() - e.get("quand", 0) > 300:
+            return None
+        return {"faits": e.get("faits", 0), "total": e["total"], "reste": e.get("reste"),
+                "message": e.get("message") or ""}
+
     def synchro_basculer(self, actif):
         if synchro is None:
             return {"erreur": "Le fichier synchro.py manque dans le programme."}
@@ -2928,6 +2938,7 @@ class Api:
                 "restant": len(self._attente), "attenteS": round(reste),
                 "lotTotal": self._lot_total, "lotFaits": self._lot_faits,
                 "copie": dict(COPIE) if COPIE["total"] else None,
+                "nas": self._copie_nas(),
                 "espace": ESPACE,
                 "courant": self._courant_nom,
                 "errDirect": self._err_direct, "etatsFichier": self._etats_fichier,

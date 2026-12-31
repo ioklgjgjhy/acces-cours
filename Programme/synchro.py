@@ -1,4 +1,4 @@
-"""Accès Cours — synchronisation avec le NAS. Version 1.0
+"""Accès Cours — synchronisation avec le NAS. Version 1.1
 
 Copie dans les deux sens entre « Enregistrements » et le dossier du NAS.
 Règle absolue : aucun fichier de cours n'est jamais supprimé ni écrasé.
@@ -10,7 +10,7 @@ from logging.handlers import RotatingFileHandler
 from pathlib import Path
 from urllib.parse import quote, unquote
 
-VERSION = "1.0"
+VERSION = "1.1"
 MAC = sys.platform == "darwin"
 SOURCE = Path(__file__).resolve().parent
 LOURD = Path(os.environ.get("ACCES_COURS_LOURD") or SOURCE.parent)
@@ -545,13 +545,16 @@ class Moteur:
                   octets=sum(t[1].taille for t in travail),
                   icloud=sum(1 for s, _ in envoyer if s.parti),
                   octets_icloud=sum(s.taille for s, _ in envoyer if s.parti),
-                  faits=0, total=len(travail), attente=[], echecs=self.liste_echecs())
+                  faits=0, total=len(travail), reste=None, attente=[], echecs=self.liste_echecs())
         if not copier:
             return False
         reste, attente = False, []
         for a, b in controler:
             reste |= self.controler(a, b)
+        debut, passes, copies = time.time(), 0, 0
+        a_faire = sum(t[1].taille for t in travail)
         for i, (sens, f, vieux) in enumerate(travail):
+            passes += f.taille
             if self.en_pause(f):
                 continue
             if not self.pret(f) or (vieux and not self.pret(vieux)):
@@ -573,12 +576,14 @@ class Moteur:
                 self.mem["ok"][f.cle] = signature(a, b)
                 self.mem["echecs"].pop(f.cle, None)
                 log.info("%s vérifié : %s", sens.capitalize(), nom)
+                copies += f.taille
             except PlusTard as e:
                 log.info("Remis à plus tard : %s (%s)", nom, e)
                 attente.append("%s : %s" % (nom, e))
             except OSError as e:
                 self.echec(f, sens, e)
-            self.dire(faits=i + 1, attente=attente, echecs=self.liste_echecs())
+            temps = round((time.time() - debut) / copies * (a_faire - passes)) if copies else None
+            self.dire(faits=i + 1, reste=temps, attente=attente, echecs=self.liste_echecs())
             self.retenir()
         self.vus = {(f.cle, str(f.chemin)): [f.taille, f.mtime] for f in [*loc.values(), *nas.values()]}
         self.retenir()
