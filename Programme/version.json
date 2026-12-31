@@ -1,11 +1,11 @@
 {
- "version": "1.4",
- "date": "2026-12-31",
+ "version": "1.5",
+ "date": "2027-01-01",
  "fichiers": {
   "app.py": "a9028ea9d4e1775dd816bbbe2ae883cd1c39fb373f5526725ad3b73c0711f4ef",
   "ui.html": "033856856d44a734e9998a5332f86bcc74bce4ffb8875ed7137a32ddc7bdabc8",
-  "synchro.py": "4a2589a7ed2b0b850f828b3cc1d3ed7ac973864771a234c44fe722c758deec7a",
+  "synchro.py": "32d652efb8b00d608c86bcb0ad1fea36c863ccc2ad2811c112206e2ee590616e",
   "maj.py": "30e1aaa3ec474bb4d7f9425e2e2b2eeaab64c4fb3edfdacc8ed217207cdb676c",
-  "LISEZ-MOI.md": "47901f7df4750087cd726fb12b14ec080843ff5e62935439684097687323f8a7"
+  "LISEZ-MOI.md": "11cb371d08cc2fa43e8d45b3c8a7100dc451d7d47373ba542bcf864c95bf2089"
  }
 }

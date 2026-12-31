@@ -1,4 +1,4 @@
-"""Accès Cours — synchronisation avec le NAS. Version 1.2
+"""Accès Cours — synchronisation avec le NAS. Version 1.3
 
 Copie dans les deux sens entre « Enregistrements » et le dossier du NAS.
 Règle absolue : aucun fichier de cours n'est jamais supprimé ni écrasé.
@@ -10,7 +10,7 @@ from logging.handlers import RotatingFileHandler
 from pathlib import Path
 from urllib.parse import quote, unquote
 
-VERSION = "1.2"
+VERSION = "1.3"
 MAC = sys.platform == "darwin"
 SOURCE = Path(__file__).resolve().parent
 LOURD = Path(os.environ.get("ACCES_COURS_LOURD") or SOURCE.parent)
@@ -94,8 +94,10 @@ def dossier_pour(racine, morceaux):
     for m in morceaux:
         p = vrai_nom(d, m)
         if p is None:
-            p = d / nfc(m)
-            p.mkdir(exist_ok=True)
+            (d / nfc(m)).mkdir(exist_ok=True)
+            p = vrai_nom(d, m)      # le NAS peut avoir changé l'écriture des accents
+            if p is None:
+                raise OSError(errno.EIO, "le dossier n'apparaît pas après sa création", m)
         d = p
     return d
 
@@ -298,7 +300,7 @@ class Moteur:
             while decharge(os.stat(f.chemin)):
                 if time.time() - t0 > ATTENTE_ICLOUD:
                     raise PlusTard("iCloud n'a pas rendu le fichier")
-                if lecteur is None and time.time() - t0 > 20:
+                if lecteur is None and time.time() - t0 > 2:
                     # brctl n'a pas suffi : lire le fichier oblige aussi macOS à le télécharger
                     lecteur = subprocess.Popen(["/bin/cat", str(f.chemin)], stdout=subprocess.DEVNULL,
                                                stderr=subprocess.DEVNULL)
@@ -328,12 +330,12 @@ class Moteur:
         d = dossier_pour(self.racine_annexe(cote), (dossier,) + tuple(sous))
         p = Path(chemin)
         base, n = nfc(p.stem), 1
-        cible = d / nfc(p.name)
-        while os.path.lexists(cible):
+        nom = nfc(p.name)
+        while vrai_nom(d, nom) is not None:
             n += 1
-            cible = d / ("%s %d%s" % (base, n, p.suffix))
-        sans_ecraser(p, cible)
-        return cible
+            nom = "%s %d%s" % (base, n, p.suffix)
+        sans_ecraser(p, d / nom)
+        return vrai_nom(d, nom) or d / nom
 
     # --- copie ---
     def copier(self, src, racine, cote, ancien=None):
@@ -391,15 +393,13 @@ class Moteur:
 
     def ecarter_rate(self, tmp, noms, cote):
         p = Path(noms[-1])
-        nomme = tmp.with_name("%s-%s" % (uuid.uuid4().hex[:8], nfc(p.name)))
-        sans_ecraser(tmp, nomme)
         d = dossier_pour(self.racine_annexe(cote), (ERREURS,))
-        cible, n = d / nfc(p.name), 1
-        while os.path.lexists(cible):
+        nom, n = nfc(p.name), 1
+        while vrai_nom(d, nom) is not None:
             n += 1
-            cible = d / ("%s (essai %d)%s" % (nfc(p.stem), n, p.suffix))
-        sans_ecraser(nomme, cible)
-        return cible
+            nom = "%s (essai %d)%s" % (nfc(p.stem), n, p.suffix)
+        sans_ecraser(tmp, d / nom)
+        return d / nom
 
     def mettre_en_place(self, tmp, racine, noms, cote, ancien, sha):
         d = dossier_pour(racine, noms[:-1])
@@ -411,14 +411,15 @@ class Moteur:
                 raise PlusTard("le fichier vient d'arriver ou de changer de l'autre côté")
             range_ = self.ecarter(la, VERSIONS, cote, [time.strftime("%Y-%m-%d")] + [nfc(x) for x in noms[:-1]])
             log.info("Ancienne version gardée : %s", range_)
-        final = d / nfc(noms[-1])
+        final, taille = d / nfc(noms[-1]), os.stat(tmp).st_size
         try:
             sans_ecraser(tmp, final)
+            # On relit le nom tel que le NAS l'a écrit : « é » peut y avoir changé de forme.
             vu = vrai_nom(d, noms[-1])
-            if vu is None or os.stat(vu).st_size != os.stat(final).st_size:
+            if vu is None or os.stat(vu).st_size != taille:
                 raise OSError(errno.EIO, "le fichier n'apparaît pas après la copie")
         except OSError:
-            if range_ is not None and not os.path.lexists(final):
+            if range_ is not None and vrai_nom(d, noms[-1]) is None:
                 sans_ecraser(range_, la)
             raise
         if cote == "mac":
@@ -600,6 +601,7 @@ class Moteur:
             return True
         if a.parti:
             if pareils(a, b):
+                self.mem["echecs"].pop(a.cle, None)
                 return False     # inutile de tirer le fichier d'iCloud : taille et date concordent
             self.rapatrier(a)
         self.dire(message="Contrôle : " + nfc(a.chemin.name))
@@ -623,6 +625,7 @@ class Moteur:
                 self.echec(f, sens, e)
                 return False
         self.mem["ok"][a.cle] = signature(a, b)
+        self.mem["echecs"].pop(a.cle, None)
         self.retenir()
         return False
 
