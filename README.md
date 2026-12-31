@@ -1,4 +1,4 @@
-# Accès Cours — version 1.2
+# Accès Cours — version 1.3
 
 Outil local pour Mac : récupère les cours en replay du lycée, en sort le son,
 en fait un document Word, et range le tout par matière.
@@ -52,6 +52,7 @@ Dans Réglages, « Synchroniser avec le NAS » recopie les cours dans les deux s
 même fenêtre fermée. Rien n'est jamais supprimé. Un fichier remplacé est rangé dans
 « Anciennes versions », dans un dossier à la date du jour. Chaque copie est vérifiée
 deux fois, trois au moindre doute ; ce qui échoue va dans « Transfert erreur ».
+Le bouton en bas de la fenêtre montre l'avancement et le temps restant.
 
 ## Mises à jour
 
