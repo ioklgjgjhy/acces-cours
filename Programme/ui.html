@@ -588,6 +588,48 @@ footer #statut{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
   </div>
 
   <div class="bloc">
+    <h2 id="tNas"></h2>
+    <div class="sous">C'est l'application UGREEN NAS qui copie les cours entre ce Mac et le NAS, m&ecirc;me loin
+      de la maison. Elle doit rester ouverte. Si un cours ne part pas apr&egrave;s un changement de Wi-Fi, suspends
+      puis reprends la t&acirc;che &laquo;&nbsp;Cours&nbsp;&raquo; dans cette application.</div>
+    <div class="msg" id="nasEtat" hidden></div>
+    <div class="rang" style="margin:12px 0">
+      <button class="b fort" onclick="ouvrirUgreen()" id="bUgreen"></button>
+      <button class="b" onclick="ouvrirNas()" id="bNas"></button>
+    </div>
+    <div class="sous">&Agrave; recopier dans l'application UGREEN, la premi&egrave;re fois seulement&nbsp;:</div>
+    <div class="rang" style="margin-top:8px">
+      <label style="min-width:150px">Identifiant du NAS</label>
+      <input type="text" id="rNasId" placeholder="donn&eacute; par le NAS, dans UGREENlink" autocomplete="off" style="flex:1;min-width:220px">
+      <button class="b mini" onclick="copierNas('id')">Copier</button>
+    </div>
+    <div class="rang" style="margin-top:8px">
+      <label style="min-width:150px">Nom d'utilisateur</label>
+      <input type="text" id="rNasNom" placeholder="compte sur le NAS" autocomplete="off" style="flex:1;min-width:220px">
+      <button class="b mini" onclick="copierNas('nom')">Copier</button>
+    </div>
+    <div class="rang" style="margin-top:8px">
+      <label style="min-width:150px">Mot de passe</label>
+      <input type="password" id="rNasMdp" placeholder="aucun mot de passe enregistr&eacute;" autocomplete="off" style="flex:1;min-width:220px">
+      <button class="b mini" onclick="garderMdpNas()">Enregistrer</button>
+      <button class="b mini" onclick="copierNas('mdp')">Copier</button>
+    </div>
+    <div class="rang" style="margin-top:8px">
+      <label style="min-width:150px">Dossier des cours</label>
+      <span id="nasDossier" style="flex:1;min-width:220px;overflow-wrap:anywhere"></span>
+      <button class="b mini" onclick="copierNas('dossier')">Copier</button>
+    </div>
+    <div class="rang" style="margin-top:8px">
+      <label style="min-width:150px">Lien du navigateur</label>
+      <input type="text" id="rNasLien" placeholder="https://..." style="flex:1;min-width:220px">
+    </div>
+    <div class="msg" id="msgNas" hidden></div>
+    <div class="rang" style="margin-top:14px">
+      <button class="b mini" onclick="montrerAncien()" id="bAncien"></button>
+    </div>
+  </div>
+
+  <div class="bloc" id="blocSync" hidden>
     <h2 id="tSync"></h2>
     <div class="sous">Les cours vont du Mac au NAS et du NAS au Mac, tout seuls, m&ecirc;me quand cette fen&ecirc;tre
       est ferm&eacute;e. Rien n'est jamais supprim&eacute;, ni d'un c&ocirc;t&eacute; ni de l'autre.</div>
@@ -607,26 +649,6 @@ footer #statut{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
       <button class="b" onclick="ouvrirSync('journal')" id="bSyncJournal"></button>
     </div>
     <div class="msg" id="msgSync" hidden></div>
-  </div>
-
-  <div class="bloc">
-    <h2 id="tNas"></h2>
-    <div class="sous">Pour retrouver ses cours depuis n'importe o&ugrave;, sans &ecirc;tre sur le r&eacute;seau
-      de la maison. Le lien et l'identifiant sont donn&eacute;s par le NAS, dans
-      &laquo;&nbsp;Acc&egrave;s &agrave; distance UGREENlink&nbsp;&raquo;.</div>
-    <div class="rang" style="margin-top:10px">
-      <label style="min-width:120px">Lien d'acc&egrave;s</label>
-      <input type="text" id="rNasLien" placeholder="https://ug.link/..." style="flex:1;min-width:220px">
-    </div>
-    <div class="rang" style="margin-top:8px">
-      <label style="min-width:120px">Identifiant</label>
-      <input type="text" id="rNasId" placeholder="identifiant du NAS" style="flex:1;min-width:220px">
-    </div>
-    <div class="rang" style="margin-top:12px">
-      <button class="b fort" onclick="ouvrirNas()" id="bNas"></button>
-      <button class="b" onclick="copierNasId()" id="bNasId"></button>
-    </div>
-    <div class="msg" id="msgNas" hidden></div>
   </div>
 
   <div class="bloc">
@@ -849,8 +871,8 @@ function etiquettes(){
   m("bSyncNow", I.disque, "Sauvegarder maintenant");
   m("bSyncVoir", I.loupe, "Vérifier sans rien copier"); m("bSyncErr", I.alerte, "Erreurs sur le Mac");
   m("bSyncErrNas", I.alerte, "Erreurs sur le NAS"); m("bSyncJournal", I.texte, "Voir le journal");
-  $("tSync").innerHTML = I.replay + "Synchronisation avec le NAS";
-  m("bNas", I.disque, "Ouvrir le NAS"); m("bNasId", I.texte, "Copier l'identifiant");
+  $("tSync").innerHTML = I.replay + "Ancienne synchronisation, par Accès Cours";
+  m("bNas", I.oeil, "Ouvrir dans le navigateur");
   m("bLiberer", I.poubelle, "Faire de la place"); m("bOublier", I.non, "Oublier");
   m("bSafReg", I.outil, "Ouvrir les réglages de Safari");
   m("bJournal", I.texte, "Voir le journal");
@@ -863,7 +885,7 @@ function etiquettes(){
   $("tTrans").innerHTML  = I.texte + "Transcription";
   $("tSon").innerHTML    = I.haut + "Son à enregistrer";
   $("tArch").innerHTML   = I.disque + "Disque de sauvegarde";
-  $("tNas").innerHTML    = I.disque + "Acc\u00e8s \u00e0 distance au NAS";
+  $("tNas").innerHTML    = I.disque + "NAS";
   $("tVac").innerHTML    = I.valise + "Vacances";
   $("tDep").innerHTML    = I.outil + "Dépannage";
   $("sDirect").textContent = "Le Mac rejoint le cours dans Safari, se met en écoute seule, puis enregistre.";
@@ -1556,12 +1578,43 @@ async function ouvrirSync(q){
 }
 setInterval(() => { if (typeof VUE !== "undefined" && VUE === "reglages") majSync(); }, 3000);
 
-function copierNasId(){
-  const v = ($("rNasId").value || "").trim();
-  if (!v){ message("msgNas", "err", "Aucun identifiant enregistr\u00e9."); return; }
-  navigator.clipboard.writeText(v).then(
-    () => message("msgNas", "ok", "Identifiant copi\u00e9."),
-    () => message("msgNas", "err", "Copie impossible : s\u00e9lectionne-le \u00e0 la main."));
+/* ---------- Application UGREEN ---------- */
+let NAS = {};
+const mot = (id, ico, txt) => { $(id).innerHTML = ico + "<span>" + txt + "</span>"; };
+async function majNas(){
+  try { NAS = await api().ugreen_etat(); } catch (x) { return; }
+  mot("bUgreen", NAS.installee ? I.disque : I.bas, NAS.installee ? "Ouvrir l'application UGREEN" : "Installer l'application UGREEN");
+  message("nasEtat", NAS.installee ? "ok" : "att", NAS.installee ? "L'application UGREEN est installée."
+    : "L'application UGREEN n'est pas encore installée sur ce Mac (" + (NAS.puce || "Mac") + ").");
+  $("nasDossier").textContent = NAS.dossier || "";
+  $("rNasMdp").placeholder = NAS.mdp_ok ? "enregistré — laisse vide pour le garder" : "aucun mot de passe enregistré";
+  $("blocSync").hidden = !NAS.ancien;
+  mot("bAncien", I.replay, NAS.ancien ? "Couper et cacher l'ancienne synchronisation" : "Remettre l'ancienne synchronisation");
+}
+async function ouvrirUgreen(){
+  const r = await api().ugreen_ouvrir();
+  if (r.erreur) message("msgNas", "err", r.erreur);
+  else if (r.installee) message("msgNas", "ok", "L'application UGREEN s'ouvre.");
+  else message("msgNas", "att", "La page officielle s'ouvre. Dans la partie macOS, prends la version "
+    + (NAS.apple ? "« Apple M »" : "Intel") + ", ouvre le fichier reçu, puis glisse l'application dans Applications.");
+}
+async function copierNas(q){
+  await sauver();
+  const r = await api().ugreen_copier(q);
+  message("msgNas", r.erreur ? "err" : "ok", r.erreur || (q === "mdp"
+    ? "Mot de passe copié : il s'effacera dans une minute." : "Copié : colle-le dans l'application UGREEN."));
+}
+async function garderMdpNas(){
+  const r = await api().ugreen_mdp($("rNasMdp").value);
+  message("msgNas", r.erreur ? "err" : "ok", r.erreur || "Mot de passe rangé dans le trousseau de ce Mac.");
+  if (!r.erreur){ $("rNasMdp").value = ""; majNas(); }
+}
+async function montrerAncien(){
+  const v = !NAS.ancien, r = await api().nas_ancien(v);
+  message("msgNas", r.erreur ? "err" : "ok", r.erreur || (v
+    ? "L'ancienne synchronisation est juste en dessous. Avant de l'allumer, suspends la tâche « Cours » dans l'application UGREEN."
+    : "L'ancienne synchronisation est coupée et cachée."));
+  await majNas(); majSync();
 }
 
 function ouvrirDossier(){ SRC === "mac" ? api().ouvrir_dossier() : api().ouvrir_dossier_archive(); }
@@ -1584,11 +1637,14 @@ const lu = idB => $(idB).getAttribute("aria-pressed") === "true";
 
 async function chargerReglages(){
   await sauver();
+  majNas();
   majSync();
   majMaj();
   REG = await api().reglages();
   if ($("rNasLien")) $("rNasLien").value = REG.nas_lien || "";
-  if ($("rNasId")) $("rNasId").value = REG.nas_id || "";
+  $("rNasId").value = REG.nas_id || "";
+  $("rNasNom").value = REG.nas_nom || "";
+  $("rNasMdp").value = "";
   $("rEmail").value = REG.email || "";
   $("rMdp").value = "";
   $("rMdp").placeholder = REG.mdp_ok ? "enregistré — laisse vide pour le garder" : "aucun mot de passe enregistré";
@@ -1689,7 +1745,7 @@ async function sauver(){
   clearTimeout(T_PASTILLE);
   T_PASTILLE = setTimeout(() => { p.hidden = true; }, r && r.erreur ? 8000 : 1800);
 }
-const SIMPLES = {rModele: "modele", rVoc: "vocabulaire", rApp: "app_audio", rNasLien: "nas_lien", rNasId: "nas_id"};
+const SIMPLES = {rModele: "modele", rVoc: "vocabulaire", rApp: "app_audio", rNasLien: "nas_lien", rNasId: "nas_id", rNasNom: "nas_nom"};
 function saisie(ev){
   const c = ev.target, delai = ev.type === "input" ? 700 : 0;
   if (SIMPLES[c.id]) garder(SIMPLES[c.id], c.value.trim(), delai);

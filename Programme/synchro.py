@@ -1,4 +1,4 @@
-"""Accès Cours — synchronisation avec le NAS. Version 1.4
+"""Accès Cours — synchronisation avec le NAS. Version 1.5
 
 Copie dans les deux sens entre « Enregistrements » et le dossier du NAS.
 Règle absolue : aucun fichier de cours n'est jamais supprimé ni écrasé.
@@ -10,7 +10,7 @@ from logging.handlers import RotatingFileHandler
 from pathlib import Path
 from urllib.parse import quote, unquote
 
-VERSION = "1.4"
+VERSION = "1.5"
 MAC = sys.platform == "darwin"
 SOURCE = Path(__file__).resolve().parent
 LOURD = Path(os.environ.get("ACCES_COURS_LOURD") or SOURCE.parent)
@@ -31,6 +31,7 @@ DEMANDE = DONNEES / "synchro-maintenant.json"
 PAUSE = 60               # secondes entre deux passages quand tout est à jour
 PAUSE_COURTE = 15        # quand un fichier attend d'être stable
 REPOS = 120              # un fichier touché depuis moins longtemps est peut-être en cours d'écriture
+SESSION_FINIE = -6600   # macOS ne laisse plus ce processus monter un partage : sa session est fermée
 RESERVE = 5_000_000_000  # place toujours laissée libre
 ATTENTE_ICLOUD = 900
 BLOC = 1 << 20
@@ -193,7 +194,9 @@ def remonter(url):
         adresse = NSURL.URLWithString_("smb:" + quote(unquote(url), safe="/@:;"))
         r = f["NetFSMountURLSync"](adresse, None, None, None,
                                    NSMutableDictionary.dictionaryWithDictionary_({"UIOption": "NoUI"}), None, None)
-        log.info("Reconnexion au NAS : code %s", r[0] if isinstance(r, tuple) else r)
+        r = r[0] if isinstance(r, tuple) else r
+        log.info("Reconnexion au NAS : code %s", r)
+        return r
     except Exception as e:
         log.info("Reconnexion au NAS impossible : %s", e)
 
@@ -708,7 +711,7 @@ def boucle(stop=lambda: False):
     m = Moteur(fin)
     m.perime = lambda: os.stat(__file__).st_mtime != code
     log.info("=== Synchronisation %s démarrée ===", VERSION)
-    essai_montage, vue = 0, demande()
+    essai_montage, vue, depart = 0, demande(), time.time()
     try:
         while not fin():
             attente = PAUSE
@@ -723,7 +726,9 @@ def boucle(stop=lambda: False):
                 elif m.nas is None and time.time() - essai_montage > 600 \
                         and reglages()["url"] not in [u for u, _ in montages()]:
                     essai_montage = time.time()
-                    remonter(reglages()["url"])
+                    if remonter(reglages()["url"]) == SESSION_FINIE and time.time() - depart > 300:
+                        log.info("Session fermée : je laisse la place à un nouveau processus")
+                        return "session"
             except Interdit as e:
                 log.error("%s", e)
                 m.dire(phase="interdit", message=str(e))

@@ -488,7 +488,7 @@ DEFAUT = {"auto": False, "archive": "", "modele": "auto", "doute": True, "vocabu
           "louvre_cours": "https://lms.ecoledulouvre.fr/course/view.php?id=11870"}
 
 
-REGLABLES = ("modele", "vocabulaire", "doute", "vacances", "app_audio", "nas_lien", "nas_id", "matieres", "avance_mat")
+REGLABLES = ("modele", "vocabulaire", "doute", "vacances", "app_audio", "nas_lien", "nas_id", "nas_nom", "matieres", "avance_mat")
 
 
 def lire_reglages():
@@ -504,6 +504,40 @@ def lire_reglages():
 
 def ecrire_reglages(r):
     ecrire_sur(REGLAGES, json.dumps(r, indent=2, ensure_ascii=False), garder=1)
+
+
+# ---------- Application UGREEN ----------
+
+UGREEN_ID = "com.ugreen.pro.client"
+UGREEN_PAGE = "https://nas.ugreen.com/pages/app-download"
+TROUSSEAU_NAS = "acces-cours-nas"
+
+
+def ugreen_installee():
+    """Le chemin de l'application UGREEN pour ordinateur, ou None. Celle de l'iPad ne compte pas."""
+    from AppKit import NSWorkspace
+    u = NSWorkspace.sharedWorkspace().URLForApplicationWithBundleIdentifier_(UGREEN_ID)
+    return str(u.path()) if u else None
+
+
+def puce_apple():
+    """Vrai sur M1, M2, M3 et suivantes, même si Python tourne en mode Intel."""
+    try:
+        return subprocess.run(["sysctl", "-n", "hw.optional.arm64"], capture_output=True, text=True,
+                              timeout=5).stdout.strip() == "1"
+    except (OSError, subprocess.SubprocessError):
+        return False
+
+
+def passer_a_ugreen():
+    """Une seule fois : l'application UGREEN prend le relais, l'ancienne synchronisation est coupée mais gardée."""
+    r = lire_reglages()
+    if synchro is None or "nas_ancien" in r:
+        return
+    synchro.regler(actif=False)
+    installer_synchro(False)
+    ecrire_reglages({**r, "nas_ancien": False})
+    log.info("Synchronisation NAS d'Accès Cours coupée et cachée : l'application UGREEN s'en charge")
 
 
 # ---------- Compte du site ----------
@@ -2854,6 +2888,86 @@ class Api:
         self._maj_vue = True
         return True
 
+    # --- Application UGREEN ---
+    def ugreen_etat(self):
+        import keyring
+        e = {"apple": puce_apple(), "puce": materiel()[0], "dossier": str(ENREG), "installee": False, "mdp_ok": False,
+             "ancien": bool(lire_reglages().get("nas_ancien"))}
+        try:
+            e["installee"] = bool(ugreen_installee())
+            e["mdp_ok"] = bool(keyring.get_password(TROUSSEAU_NAS, "mdp"))
+        except Exception as x:
+            log.warning("Application UGREEN : %s", x)
+        return e
+
+    def ugreen_ouvrir(self):
+        """Ouvre l'application si elle est là, sinon la page officielle de téléchargement."""
+        try:
+            app = ugreen_installee()
+            subprocess.run(["open", app or UGREEN_PAGE], check=True)
+            return {"ok": True, "installee": bool(app)}
+        except Exception as e:
+            log.exception("Application UGREEN")
+            return {"erreur": str(e)}
+
+    def ugreen_mdp(self, mdp):
+        """Range le mot de passe du NAS dans le trousseau de ce Mac, et nulle part ailleurs."""
+        try:
+            import keyring
+            if not mdp:
+                return {"erreur": "Il manque le mot de passe."}
+            keyring.set_password(TROUSSEAU_NAS, "mdp", mdp)
+            return {"ok": True}
+        except Exception as e:
+            log.exception("Trousseau")
+            return {"erreur": str(e)}
+
+    def ugreen_copier(self, quoi):
+        """Met une information dans le presse-papiers. Le mot de passe demande Touch ID et s'efface après une minute."""
+        try:
+            r, secret = lire_reglages(), quoi == "mdp"
+            if secret:
+                import keyring
+                v = keyring.get_password(TROUSSEAU_NAS, "mdp")
+            else:
+                v = {"id": r.get("nas_id"), "nom": r.get("nas_nom"), "dossier": str(ENREG)}.get(quoi)
+            if not v:
+                return {"erreur": "Rien d'enregistré pour l'instant."}
+            e = self._identite("copier le mot de passe du NAS") if secret else None
+            if e:
+                return e
+            from AppKit import NSPasteboard
+            pb = NSPasteboard.generalPasteboard()
+            pb.clearContents()
+            pb.setString_forType_(v, "public.utf8-plain-text")
+            if secret:
+                pb.setString_forType_("", "org.nspasteboard.ConcealedType")
+                n = pb.changeCount()
+
+                def effacer():
+                    if pb.changeCount() == n:
+                        pb.clearContents()
+                t = threading.Timer(60, effacer)
+                t.daemon = True
+                t.start()
+            return {"ok": True}
+        except Exception as e:
+            log.exception("Presse-papiers")
+            return {"erreur": str(e)}
+
+    def nas_ancien(self, montrer):
+        """Remet la synchronisation d'Accès Cours à l'écran, ou la cache en la coupant."""
+        try:
+            if not montrer:
+                r = self.synchro_basculer(False)
+                if r.get("erreur"):
+                    return r
+            ecrire_reglages({**lire_reglages(), "nas_ancien": bool(montrer)})
+            return {"ok": True}
+        except Exception as e:
+            log.exception("Ancienne synchronisation")
+            return {"erreur": str(e)}
+
     # --- Synchronisation avec le NAS (tout le travail est dans synchro.py) ---
     def synchro_etat(self):
         if synchro is None:
@@ -3060,6 +3174,11 @@ class Api:
         return r
 
     def voir_mdp(self):
+        e = self._identite("afficher le mot de passe du site de cours")
+        return e or {"mdp": compte()[1] or ""}
+
+    def _identite(self, raison):
+        """Touch ID ou mot de passe du Mac. Rend None si c'est bon, sinon {"erreur": ...}."""
         try:
             from LocalAuthentication import LAContext
             ev, res = threading.Event(), {}
@@ -3068,13 +3187,13 @@ class Api:
                 res["ok"] = bool(ok)
                 ev.set()
             LAContext.alloc().init().evaluatePolicy_localizedReason_reply_(
-                2, "afficher le mot de passe du site de cours", reponse)
+                2, raison, reponse)
             ev.wait(120)
             if not res.get("ok"):
                 log.info("Affichage du mot de passe : authentification refusée")
                 return {"erreur": "Authentification annulée."}
-            log.info("Affichage du mot de passe : autorisé (Touch ID / mot de passe du Mac)")
-            return {"mdp": compte()[1] or ""}
+            log.info("Mot de passe : accès autorisé (Touch ID / mot de passe du Mac)")
+            return None
         except Exception as e:
             log.exception("Touch ID")
             return {"erreur": str(e)}
@@ -4575,6 +4694,10 @@ if __name__ == "__main__":
     api.nettoyer()
     ranger_existants()
     verifier_auto()
+    try:
+        passer_a_ugreen()
+    except Exception:
+        log.exception("Passage à l'application UGREEN")
     if synchro and synchro.reglages()["actif"]:
         try:
             installer_synchro(True)
