@@ -1,4 +1,4 @@
-# Accès Cours — version 1.9.1
+# Accès Cours — version 1.9.2
 
 Outil local pour Mac : récupère les cours en replay du lycée, en sort le son,
 en fait un document Word, et range le tout par matière.
@@ -55,6 +55,7 @@ un bouton l'installe (page officielle, avec la version qui convient à la puce) 
 
 Après un changement de Wi-Fi, l'envoi peut rester bloqué alors que l'application affiche « Réussi ». Accès Cours
 la ferme donc, attend 5 secondes et la rouvre, même si Accès Cours est fermé. Rien ne tourne entre deux changements.
+Elle ne passe jamais devant, et reste cachée si sa fenêtre était réduite. « Relancer l'envoi » fait la même chose à la main.
 
 L'ancienne synchronisation d'Accès Cours est coupée et cachée. « Remettre l'ancienne synchronisation » la fait
 revenir : elle recopie les cours dans les deux sens, ne supprime rien et garde les « Anciennes versions ».
