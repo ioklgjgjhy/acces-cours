@@ -16,7 +16,7 @@
 #   "pywebview",
 # ]
 # ///
-import os, re, sys, time, json, queue, shutil, hashlib, logging, plistlib, threading, subprocess, traceback
+import os, re, sys, time, json, queue, shutil, hashlib, logging, plistlib, threading, subprocess, traceback, unicodedata
 from logging.handlers import RotatingFileHandler
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -2237,6 +2237,69 @@ def chemin_archive(base, ext):
     return None
 
 
+# ---------- Les cours du NAS ----------
+# Lire le NAS peut durer, ou se bloquer si le réseau tombe : une tâche à part s'en charge,
+# et la dernière liste vue reste affichée quand le NAS est hors de portée.
+
+LISTE_NAS = DONNEES / "nas-liste.json"
+_NAS = {"cherche": False, "fini": 0, "joignable": False, "message": "", "racine": None}
+_NAS_VERROU = threading.Lock()
+
+
+def nas_lu():
+    """{"quand": heure de la dernière lecture, "fichiers": [[chemin, taille, date], ...]}"""
+    if "lu" not in _NAS:
+        d = synchro.lire(LISTE_NAS, {}) if synchro else {}
+        _NAS["lu"] = d if isinstance(d.get("fichiers"), list) else {"quand": 0, "fichiers": []}
+    return _NAS["lu"]
+
+
+def chercher_nas(attente=30):
+    """Relit le NAS en arrière-plan, au plus une fois toutes les 30 secondes."""
+    with _NAS_VERROU:
+        if synchro is None or _NAS["cherche"] or time.time() - _NAS["fini"] < attente:
+            return
+        _NAS.update(cherche=True, debut=time.time())
+
+    def lire_nas():
+        joignable, message, racine = False, "", None
+        try:
+            cfg = synchro.reglages()
+            racine, _, message = synchro.trouver_nas(cfg)
+            if racine is None and not synchro.montages():
+                synchro.remonter(cfg["url"])
+                racine, _, message = synchro.trouver_nas(cfg)
+            if racine is None and not synchro.montages():
+                message = "Le NAS n'est pas joignable d'ici."
+            if racine is not None:
+                vus = synchro.inventaire(racine)
+                lu = {"quand": time.time(), "fichiers": [[str(f.chemin.relative_to(racine)), f.taille, f.mtime]
+                                                         for f in vus.values()]}
+                _NAS["lu"], joignable, message = lu, True, ""
+                synchro.ecrire(LISTE_NAS, lu)
+        except synchro.Interdit:
+            message = ("macOS bloque l'accès au NAS. Dans Réglages Système, « Confidentialité et sécurité », "
+                       "« Fichiers et dossiers », autorise « Volumes réseau » pour Accès Cours.")
+        except Exception as e:
+            log.warning("Lecture du NAS : %s", e)
+            message = "Le NAS ne répond pas."
+        if message != _NAS["message"] or joignable != _NAS["joignable"]:
+            log.info("NAS dans « Mes cours » : %s", message or "%d fichiers" % len(nas_lu()["fichiers"]))
+        _NAS.update(cherche=False, fini=time.time(), joignable=joignable, message=message, racine=racine)
+    threading.Thread(target=lire_nas, daemon=True).start()
+
+
+def chemin_nas(base, ext):
+    """Le vrai chemin sur le NAS, avec les accents tels que le NAS les a écrits. None s'il n'y est pas."""
+    if not _NAS["joignable"] or _NAS["racine"] is None:
+        return None
+    voulu = synchro.cle_nom("%s.%s" % (base, ext))
+    for rel, _, _ in nas_lu()["fichiers"]:
+        if synchro.cle_nom(Path(rel).name) == voulu:
+            return _NAS["racine"] / rel
+    return None
+
+
 def aligner_archive():
     """Renomme sur le disque les cours renommés sur le Mac pendant que le disque était débranché.
 
@@ -3427,12 +3490,21 @@ class Api:
     # ----- Fichiers enregistrés -----
 
     def fichiers(self, source="mac"):
-        racine = enreg() if source == "mac" else dossier_archive()
-        if racine is None:
+        racine = None if source == "nas" else enreg() if source == "mac" else dossier_archive()
+        if racine is None and source != "nas":
             return {"erreur": "Disque d'archive introuvable : branche-le."}
         idx = lire_index()
         groupes = {}
-        for f in racine.rglob("*"):
+        for rel, taille, mtime in nas_lu()["fichiers"] if source == "nas" else []:
+            f = Path(rel)
+            if f.suffix.lower() not in (".m4a", ".docx", ".pdf"):
+                continue
+            base = unicodedata.normalize("NFC", f.stem)
+            g = groupes.setdefault(base, {"base": base, "m4a": 0, "docx": 0, "pdf": 0, "ts": 0})
+            g[f.suffix[1:].lower()] = taille
+            g["ts"] = max(g["ts"], mtime)
+            g["dossier"] = unicodedata.normalize("NFC", f.parts[0]) if len(f.parts) > 1 else "Autres"
+        for f in racine.rglob("*") if racine else []:
             if not f.is_file() or f.suffix.lower() not in (".m4a", ".docx", ".pdf") or f.name.startswith("."):
                 continue
             g = groupes.setdefault(f.stem, {"base": f.stem, "m4a": 0, "docx": 0, "pdf": 0, "ts": 0})
@@ -3447,7 +3519,8 @@ class Api:
             e = idx.get(base) or {}
             fich = racine / g.pop("rel") if g.get("rel") else None
             dt = date_de(base, fich)
-            mat = e.get("mat") or matiere_de(base)
+            rang = g.pop("dossier", None)
+            mat = e.get("mat") or (matiere_de(base) if rang is None else None if rang == "Autres" else ANCIENS.get(rang, rang))
             g["nom"] = e.get("libelle") or mat or base
             g["fichier"] = base
             g["code"] = CODES.get(mat, "")
@@ -3490,6 +3563,21 @@ class Api:
         nom = next((x for x in p.parts if x not in ("/", "Volumes")), p.name) if "/Volumes/" in str(p) else p.name
         return {"nom": nom, "branche": dossier_archive() is not None}
 
+    def nas_cours_etat(self, tout_de_suite=False):
+        """Lance une lecture du NAS si la dernière date un peu, et dit où elle en est."""
+        chercher_nas(2 if tout_de_suite else 30)
+        quand = nas_lu()["quand"]
+        bloque = _NAS["cherche"] and time.time() - _NAS.get("debut", 0) > 60
+        return {"cherche": _NAS["cherche"] and not bloque, "joignable": _NAS["joignable"] and not bloque, "quand": quand,
+                "message": "Le NAS ne répond pas." if bloque else _NAS["message"],
+                "vu": datetime.fromtimestamp(quand, TZ).strftime("%d/%m à %Hh%M") if quand else ""}
+
+    def ouvrir_dossier_nas(self):
+        if not _NAS["joignable"]:
+            return {"erreur": _NAS["message"] or "Le NAS n'est pas encore lu."}
+        subprocess.run(["open", str(_NAS["racine"])])
+        return {"ok": True}
+
     def ouvrir_lien(self, url):
         """Ouvre une adresse web dans le navigateur. Rien d'autre : on vérifie
         que c'est bien une adresse web avant de la passer au système."""
@@ -3513,19 +3601,26 @@ class Api:
         return {"ok": True}
 
     def ouvrir_fichier(self, base, ext, source="mac"):
-        f = chemin_cours(base, ext) if source == "mac" else self._chemin_archive(base, ext)
+        f = self._chemin(base, ext, source)
         if f.exists():
             log.info("Ouverture de %s", f.name)
             subprocess.run(["open", str(f)])
             return {"ok": True}
-        return {"erreur": "Fichier introuvable."}
+        return {"erreur": "Le NAS n'est pas joignable d'ici." if source == "nas" else "Fichier introuvable."}
+
+    def _chemin(self, base, ext, source):
+        """Sur le Mac, le disque d'archive ou le NAS. À distance, le cours du Mac remplace celui du NAS."""
+        if source == "nas":
+            f = chemin_nas(base, ext)
+            return f if f is not None else chemin_cours(base, ext)
+        return chemin_cours(base, ext) if source == "mac" else self._chemin_archive(base, ext)
 
     def reveler_fichier(self, base, ext, source="mac"):
         """Montre le fichier dans le Finder. Un son ouvert directement partirait
         dans Apple Music, ce que personne ne demande."""
-        f = chemin_cours(base, ext) if source == "mac" else self._chemin_archive(base, ext)
+        f = self._chemin(base, ext, source)
         if not f.exists():
-            return {"erreur": "Fichier introuvable."}
+            return {"erreur": "Le NAS n'est pas joignable d'ici." if source == "nas" else "Fichier introuvable."}
         log.info("Dans le Finder : %s", f.name)
         subprocess.run(["open", "-R", str(f)])
         return {"ok": True}
@@ -3543,6 +3638,8 @@ class Api:
     def supprimer(self, base, exts, source="mac"):
         if self._verrou() and source == "mac":
             return {"erreur": self.REFUS}
+        if source == "nas":
+            return {"erreur": "Rien n'est jamais supprimé sur le NAS depuis Accès Cours."}
         noms = []
         for e in exts:
             f = chemin_cours(base, e) if source == "mac" else self._chemin_archive(base, e)
@@ -3585,17 +3682,17 @@ class Api:
                 break
         return None
 
-    def rapatrier(self, base, ext):
-        """Recopie un fichier du disque d'archive vers le Mac, pour pouvoir le traiter ici."""
+    def rapatrier(self, base, ext, source="archive"):
+        """Recopie un fichier du disque d'archive ou du NAS vers le Mac, pour pouvoir le traiter ici."""
         local = chemin_cours(base, ext)
         if local.exists():
             return local
-        source = self._chemin_archive(base, ext)
+        source = self._chemin(base, ext, source)
         if not source.exists():
             return None
         cible = chemin_cours(base, ext, creer=True)
         cible.parent.mkdir(parents=True, exist_ok=True)
-        log.info("Rapatriement depuis l'archive : %s", source.name)
+        log.info("Rapatriement vers le Mac : %s", source.name)
         tmp = cible.with_suffix(cible.suffix + ".part")
         shutil.copyfile(source, tmp)
         os.replace(tmp, cible)
@@ -3605,7 +3702,7 @@ class Api:
     def pdf_fichier(self, base, source="mac"):
         if chemin_cours(base, "pdf").exists():
             return self.ouvrir_fichier(base, "pdf")
-        if source == "archive" and self.rapatrier(base, "pdf") is not None:
+        if source != "mac" and self.rapatrier(base, "pdf", source) is not None:
             return self.ouvrir_fichier(base, "pdf")
         self._etats_fichier[base] = "pdf"
         self._en_file("pdf", base, base, base, "PDF", 25)
@@ -3614,9 +3711,9 @@ class Api:
 
     def transcrire_fichier(self, base, source="mac"):
         audio = chemin_cours(base, "m4a")
-        if not audio.exists() and source == "archive":
+        if not audio.exists() and source != "mac":
             try:
-                audio = self.rapatrier(base, "m4a")
+                audio = self.rapatrier(base, "m4a", source)
             except Exception as e:
                 log.warning("Rapatriement de %s : %s", base, e)
                 return {"erreur": "Copie depuis le disque impossible : %s" % e}
