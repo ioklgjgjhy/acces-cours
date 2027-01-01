@@ -1,4 +1,4 @@
-# Accès Cours — version 1.8
+# Accès Cours — version 1.9
 
 Outil local pour Mac : récupère les cours en replay du lycée, en sort le son,
 en fait un document Word, et range le tout par matière.
@@ -39,7 +39,8 @@ Les identifiants sont rangés dans le trousseau du Mac, jamais dans un fichier.
 - **Replay** : les cours publiés par le site. Trois boutons par cours : Son,
   Texte (document Word), PDF (le support du cours).
 - **En direct** : enregistre le cours pendant qu'il a lieu.
-- **Mes cours** : ce qui est sur le Mac ou sur le disque d'archive.
+- **Mes cours** : ce qui est sur le Mac, sur le disque d'archive ou sur le NAS. Hors de la maison, la dernière
+  liste du NAS reste affichée. Rien ne peut être supprimé du NAS depuis l'application.
 - **Réglages** : tout le reste.
 
 Le bouton **Affichage**, en haut à droite, donne le fond clair ou sombre, la
@@ -59,7 +60,19 @@ L'ancienne synchronisation d'Accès Cours est coupée et cachée. « Remettre l'
 revenir : elle recopie les cours dans les deux sens, ne supprime rien et garde les « Anciennes versions ».
 Ne jamais faire tourner les deux en même temps.
 
+## Tout installer ou mettre à jour d'un coup
+
+Dans le Terminal, coller cette ligne puis Entrée :
+
+    curl -fsSL https://raw.githubusercontent.com/ioklgjgjhy/acces-cours/main/installer.sh | bash
+
+Elle trouve le programme sur le Mac, dit sa version et installe la dernière. Si le programme est absent,
+elle l'installe. Les cours, les réglages et les mots de passe ne bougent pas, et l'ancienne version est gardée.
+
 ## Mises à jour
+
+Le numéro dit la taille du changement : 1.9.1 pour une petite correction, 1.10 pour une nouveauté,
+2.0 pour un très gros changement.
 
 À chaque lancement, l'application compare son numéro de version à celui du dépôt et
 installe la plus récente, après l'avoir démarrée à blanc, puis redémarre toute seule. L'ancienne est gardée.
