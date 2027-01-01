@@ -2007,6 +2007,13 @@ async function majAuDepart(){
   b.style.display = "none";
   try { await api().maj_continuer(); } catch (x) {}
 }
+/* Tant que quelqu'un s'en sert, l'application ne redémarre pas pour se mettre à jour. */
+let T_PRESENT = 0;
+["pointerdown", "keydown", "wheel"].forEach(ev => document.addEventListener(ev, () => {
+  if (Date.now() - T_PRESENT < 30000) return;
+  T_PRESENT = Date.now();
+  try { api().present(); } catch (x) {}
+}, {passive: true, capture: true}));
 async function demarrer(){
   if (LANCE) return;
   LANCE = true;

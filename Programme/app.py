@@ -551,7 +551,7 @@ reseau() {
   G=$(/sbin/route -n get default 2>/dev/null | /usr/bin/awk '/gateway:/{print $2}')
   [ -n "$G" ] || return 1
   /sbin/ping -c 1 -t 2 "$G" >/dev/null 2>&1
-  M=$(/usr/sbin/arp -n "$G" 2>/dev/null | /usr/bin/awk '{print $4}')
+  M=$(/usr/sbin/arp -n "$G" 2>/dev/null | /usr/bin/awk '/:.*:/{print $4; exit}')
   case "$M" in *:*) echo "$G $M";; *) return 1;; esac
 }
 # Une fenêtre réduite ou masquée n'est pas à l'écran : elle ne doit pas réapparaître après la relance.
@@ -2705,6 +2705,68 @@ def renommer_anciens(prog=None):
 
 # ---------- Interface ----------
 
+# ---------- Se mettre à jour tout seul, sans déranger ----------
+
+MAJ_CADENCE = 900        # secondes entre deux regards sur GitHub
+MAJ_CALME = 180          # personne n'a touché à l'application depuis ce temps
+
+
+def place_fenetre():
+    """Où est la fenêtre : "" si elle est devant, --derriere ou --reduite."""
+    try:
+        from AppKit import NSApplication
+        from webview.platforms.cocoa import BrowserView
+        a = NSApplication.sharedApplication()
+        if a.isHidden() or any(v.window.isMiniaturized() for v in BrowserView.instances.values()):
+            return "--reduite"
+        return "" if a.isActive() else "--derriere"
+    except Exception as e:
+        log.warning("Place de la fenêtre : %s", e)
+        return "--derriere"
+
+
+def rester_discret():
+    """Empêche la fenêtre de passer devant les autres à l'ouverture."""
+    from webview.platforms import cocoa
+
+    class Discret:
+        def __init__(self, vrai):
+            self.__dict__["vrai"] = vrai
+
+        def __getattr__(self, nom):
+            return getattr(self.vrai, nom)
+
+        def activateIgnoringOtherApps_(self, _):
+            pass
+    vrai = cocoa.BrowserView.app
+    cocoa.BrowserView.app = Discret(vrai)
+    t = threading.Timer(15, lambda: setattr(cocoa.BrowserView, "app", vrai))
+    t.daemon = True
+    t.start()
+
+
+def veiller_maj(api):
+    """Application ouverte et au repos : installe la nouvelle version et redémarre à la même place."""
+    def veiller():
+        while True:
+            time.sleep(MAJ_CADENCE)
+            try:
+                if not api.au_repos() or not maj.nouveaute():
+                    continue
+                maj.au_lancement()
+                # Un travail a pu commencer entre-temps : on attend qu'il finisse.
+                while maj.ETAT.get("phase") == "prete":
+                    if api.au_repos():
+                        place = place_fenetre()
+                        log.info("Mise à jour au repos : redémarrage (%s)", place or "devant")
+                        if not api.maj_redemarrer(place).get("ok"):
+                            break
+                    time.sleep(60)
+            except Exception:
+                log.exception("Mise à jour au repos")
+    threading.Thread(target=veiller, daemon=True).start()
+
+
 class Api:
     def __init__(self):
         self._recs, self._etats, self._taches = {}, {}, queue.Queue()
@@ -3050,12 +3112,25 @@ class Api:
             return {"absent": True}
         return {"version": maj.fiche_locale().get("version", "?"), **maj.ETAT}
 
-    def maj_redemarrer(self):
+    def present(self):
+        """L'interface prévient quand quelqu'un s'en sert."""
+        self._vu = time.time()
+        return True
+
+    def au_repos(self):
+        """Vrai si rien ne travaille, n'enregistre, ne copie ni n'attend, et que personne ne s'en sert."""
+        a = lire_etat_auto()
+        return not (self._debut_direct or self._occupe or self._attente or not self._taches.empty() or self._courant
+                    or COPIE["total"] or (a and a.get("actif")) or au_louvre() or self._copie_nas()
+                    or not getattr(self, "_entretien_fini", False)
+                    or time.time() - getattr(self, "_vu", 0) < MAJ_CALME)
+
+    def maj_redemarrer(self, place=""):
         """Ferme l'application et la rouvre avec la version qui vient d'être installée."""
         if self._debut_direct or self._occupe or maj.ETAT.get("phase") != "prete":
             return {"ok": False}
         try:
-            if not maj.preparer_redemarrage(bundle_app()):
+            if not maj.preparer_redemarrage(bundle_app(), place=place):
                 return {"ok": False}
         except Exception as e:
             log.warning("Redémarrage : %s", e)
@@ -4971,14 +5046,22 @@ if __name__ == "__main__":
         except Exception:
             log.exception("Alignement du disque d'archive")
         api._statut = "Prêt"
+        api._entretien_fini = True
     threading.Thread(target=entretien, daemon=True).start()
+    if maj:
+        veiller_maj(api)
     if (OUTILS / "tester-son").exists():
         try:
             (OUTILS / "tester-son").unlink()
         except OSError:
             pass
         threading.Thread(target=diagnostic_son, daemon=True).start()
-    FENETRE = webview.create_window("Accès Cours", str(SOURCE / "ui.html"), js_api=api,
+    if "--derriere" in sys.argv or "--reduite" in sys.argv:
+        try:
+            rester_discret()
+        except Exception:
+            log.exception("Ouverture discrète")
+    FENETRE = webview.create_window("Accès Cours", str(SOURCE / "ui.html"), js_api=api, minimized="--reduite" in sys.argv,
                                     width=1180, height=780, min_size=(900, 600))
 
     def au_revoir():

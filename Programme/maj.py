@@ -1,7 +1,7 @@
-"""Accès Cours — mise à jour par GitHub. Version 1.2
+"""Accès Cours — mise à jour par GitHub. Version 1.3
 
-Au lancement : si le dépôt est en avance, sa version est installée et
-l'application redémarre. Rien n'est
+Au lancement, puis de temps en temps quand l'application ne fait rien : si le dépôt
+est en avance, sa version est installée et l'application redémarre. Rien n'est
 jamais envoyé d'ici, donc aucun jeton. C'est le numéro de version.json qui
 décide, jamais la date des fichiers : iCloud et les copies changent les dates.
 """
@@ -119,6 +119,16 @@ def installer(fiche):
     dire("version %s installée, elle sert dès le prochain démarrage." % v)
 
 
+def nouveaute():
+    """Regarde sans rien installer ni rien afficher si le dépôt est en avance."""
+    try:
+        choisir_version()
+        b = lire_depot("Programme/" + FICHE, 8)
+        return bool(b) and numero(json.loads(b).get("version")) > numero(fiche_locale().get("version"))
+    except (requests.RequestException, ValueError):
+        return False
+
+
 def au_lancement():
     """ETAT["phase"] suit le travail : cherche, installe, prete (à redémarrer), puis finie."""
     phase = "finie"
@@ -147,7 +157,9 @@ def au_lancement():
 
 RELANCE = """for i in $(seq 1 60); do kill -0 "$1" 2>/dev/null || break; sleep 0.5; done
 for i in 1 2 3; do
-  sleep 1; "$2" "$3"; sleep 8
+  sleep 1
+  if [ -n "$4" ]; then "$2" -g "$3" --args "$4"; else "$2" "$3"; fi
+  sleep 8
   /usr/bin/pgrep -f 'source/[a]pp.py' >/dev/null && exit 0
 done"""
 
@@ -166,8 +178,9 @@ def lanceur_en_cours():
     return os.getpid()
 
 
-def preparer_redemarrage(app, ouvrir="/usr/bin/open"):
-    """Programme la réouverture de l'application. Une seule fois par version : jamais de boucle."""
+def preparer_redemarrage(app, ouvrir="/usr/bin/open", place=""):
+    """Programme la réouverture de l'application. Une seule fois par version : jamais de boucle.
+    « place » : vide pour revenir devant, sinon --derriere ou --reduite."""
     v = fiche_locale().get("version")
     trace = DONNEES / "maj-redemarrage.json"
     try:
@@ -176,7 +189,7 @@ def preparer_redemarrage(app, ouvrir="/usr/bin/open"):
     except (OSError, ValueError):
         pass
     trace.write_text(json.dumps({"version": v}), encoding="utf-8")
-    subprocess.Popen(["/bin/bash", "-c", RELANCE, "relance", str(lanceur_en_cours()), ouvrir, str(app)],
+    subprocess.Popen(["/bin/bash", "-c", RELANCE, "relance", str(lanceur_en_cours()), ouvrir, str(app), place],
                      start_new_session=True, cwd="/", stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                      stderr=subprocess.DEVNULL)
     log.info("Mise à jour : redémarrage avec la version %s", v)
