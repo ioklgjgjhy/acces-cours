@@ -1,11 +1,11 @@
 {
- "version": "1.9.1",
+ "version": "1.9.2",
  "date": "2027-01-01",
  "fichiers": {
-  "app.py": "6a0f0f5f347147c54228f088b68a1c09dbb3ef45c6bf63834701c85cddb1fe68",
-  "ui.html": "4508eb46b111139e217acdd916aedabf692d47cb4a2bc3523bbebaed29c36ba6",
+  "app.py": "d997613687c650e7253a0558cc041908b2452992d2dc467912851f78a2174b0e",
+  "ui.html": "a4420b2af6bc2552143e3a72578ed535e8e9d1d3f9df69149573146961fc3746",
   "synchro.py": "0b70c8f38e7e140062e72f7f2ed836c3c4918da0fe5629ec3a42f30a056a6caf",
   "maj.py": "30e1aaa3ec474bb4d7f9425e2e2b2eeaab64c4fb3edfdacc8ed217207cdb676c",
-  "LISEZ-MOI.md": "f5012b7d2b49cde3571cafdae993f9cce25658df8dd848b437949452e1c86fac"
+  "LISEZ-MOI.md": "c264ad408d35617b567a010d7e9c599e8966fb4f8d46742177eab4e0f041678a"
  }
 }

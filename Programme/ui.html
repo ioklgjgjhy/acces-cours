@@ -592,10 +592,11 @@ footer #statut{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
     <h2 id="tNas"></h2>
     <div class="sous">C'est l'application UGREEN NAS qui copie les cours entre ce Mac et le NAS, m&ecirc;me loin
       de la maison. Elle doit rester ouverte. Quand le Wi-Fi change, elle est ferm&eacute;e 5 secondes puis rouverte
-      toute seule, pour que les envois reprennent.</div>
+      toute seule, sans passer devant&nbsp;: si sa fen&ecirc;tre est r&eacute;duite, elle reste cach&eacute;e.</div>
     <div class="msg" id="nasEtat" hidden></div>
     <div class="rang" style="margin:12px 0">
       <button class="b fort" onclick="ouvrirUgreen()" id="bUgreen"></button>
+      <button class="b" onclick="relancerUgreen()" id="bRelance"></button>
       <button class="b" onclick="ouvrirNas()" id="bNas"></button>
     </div>
     <div class="sous">&Agrave; recopier dans l'application UGREEN, la premi&egrave;re fois seulement&nbsp;:</div>
@@ -874,6 +875,7 @@ function etiquettes(){
   m("bSyncVoir", I.loupe, "Vérifier sans rien copier"); m("bSyncErr", I.alerte, "Erreurs sur le Mac");
   m("bSyncErrNas", I.alerte, "Erreurs sur le NAS"); m("bSyncJournal", I.texte, "Voir le journal");
   $("tSync").innerHTML = I.replay + "Ancienne synchronisation, par Accès Cours";
+  m("bRelance", I.replay, "Relancer l'envoi");
   m("bNas", I.oeil, "Ouvrir dans le navigateur");
   m("bLiberer", I.poubelle, "Faire de la place"); m("bOublier", I.non, "Oublier");
   m("bSafReg", I.outil, "Ouvrir les réglages de Safari");
@@ -1624,6 +1626,10 @@ async function ouvrirUgreen(){
   else if (r.installee) message("msgNas", "ok", "L'application UGREEN s'ouvre.");
   else message("msgNas", "att", "La page officielle s'ouvre. Dans la partie macOS, prends la version "
     + (NAS.apple ? "« Apple M »" : "Intel") + ", ouvre le fichier reçu, puis glisse l'application dans Applications.");
+}
+async function relancerUgreen(){
+  const r = await api().ugreen_relancer();
+  message("msgNas", r.erreur ? "err" : "ok", r.erreur || "L'application UGREEN se ferme puis se rouvre : l'envoi reprend dans une minute.");
 }
 async function copierNas(q){
   await sauver();

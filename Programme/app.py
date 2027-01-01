@@ -548,6 +548,17 @@ reseau() {
   M=$(/usr/sbin/arp -n "$G" 2>/dev/null | /usr/bin/awk '{print $4}')
   case "$M" in *:*) echo "$G $M";; *) return 1;; esac
 }
+# Une fenêtre réduite ou masquée n'est pas à l'écran : elle ne doit pas réapparaître après la relance.
+visible() {
+  /usr/bin/osascript -l JavaScript -e 'ObjC.import("CoreGraphics");
+    const l = ObjC.deepUnwrap(ObjC.castRefToObject($.CGWindowListCopyWindowInfo(1, 0)));
+    l.some(w => w.kCGWindowOwnerPID == '"$1"' && w.kCGWindowLayer == 0 && w.kCGWindowBounds.Height > 100) ? "oui" : "non"' 2>/dev/null
+}
+cacher() {
+  /usr/bin/osascript -l JavaScript -e 'ObjC.import("AppKit");
+    const l = $.NSRunningApplication.runningApplicationsWithBundleIdentifier("com.ugreen.pro.client").js;
+    l.forEach(a => a.hide); l.length' >/dev/null 2>&1
+}
 ugreen() { /usr/bin/lsappinfo info -only pid -app com.ugreen.pro.client 2>/dev/null | /usr/bin/tr -cd 0-9; }
 for tour in 1 2 3; do
   N=""
@@ -558,18 +569,26 @@ for tour in 1 2 3; do
   done
   [ -n "$N" ] || exit 0
   A=$(cat "$D/dernier" 2>/dev/null)
-  [ "$N" = "$A" ] && exit 0
+  [ "$N" = "$A" ] && [ "$1" != force ] && exit 0
   echo "$N" > "$D/dernier"
   [ -n "$A" ] || exit 0
   P=$(ugreen)
   [ -n "$P" ] || exit 0
+  V=$(visible "$P")
   /usr/bin/osascript -l JavaScript -e 'ObjC.import("AppKit");
     const l = $.NSRunningApplication.runningApplicationsWithBundleIdentifier("com.ugreen.pro.client").js;
     l.forEach(a => a.terminate); l.length' >/dev/null 2>&1
   for essai in 1 2 3 4 5 6 7 8 9 10; do [ -n "$(ugreen)" ] || break; sleep 1; done
   [ -z "$(ugreen)" ] || { date "+%d/%m/%Y à %Hh%M : UGREEN ne s'est pas fermée" >> "$D/relances.txt"; exit 0; }
   sleep "$PAUSE"
-  /usr/bin/open -g -b com.ugreen.pro.client && date "+%d/%m/%Y à %Hh%M" >> "$D/relances.txt"
+  if [ "$V" = non ]; then
+    /usr/bin/open -g -j -b com.ugreen.pro.client
+    for essai in 1 2 3 4 5 6 7 8 9 10 11 12; do cacher; sleep 1; done
+    date "+%d/%m/%Y à %Hh%M, restée cachée" >> "$D/relances.txt"
+  else
+    /usr/bin/open -g -b com.ugreen.pro.client && date "+%d/%m/%Y à %Hh%M" >> "$D/relances.txt"
+  fi
+  [ "$1" = force ] && exit 0
 done
 """
 
@@ -3052,6 +3071,20 @@ class Api:
             return {"ok": True, "installee": bool(app)}
         except Exception as e:
             log.exception("Application UGREEN")
+            return {"erreur": str(e)}
+
+    def ugreen_relancer(self):
+        """Ferme UGREEN 5 secondes puis la rouvre, comme après un changement de Wi-Fi."""
+        try:
+            if not ugreen_installee():
+                return {"erreur": "L'application UGREEN n'est pas installée."}
+            subprocess.Popen(["/bin/bash", "-c", RELANCE_UGREEN, str(ETAT_RESEAU), "force"], start_new_session=True,
+                             env={**os.environ, "PAUSE": "5"}, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                             stderr=subprocess.DEVNULL)
+            log.info("Relance de l'application UGREEN demandée")
+            return {"ok": True}
+        except Exception as e:
+            log.exception("Relance de l'application UGREEN")
             return {"erreur": str(e)}
 
     def ugreen_mdp(self, mdp):
