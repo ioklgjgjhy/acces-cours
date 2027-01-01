@@ -634,7 +634,8 @@ def surveiller_reseau(actif):
 
 def trace_relance():
     try:
-        return " | ".join((ETAT_RESEAU / "trace.txt").read_text(encoding="utf-8").splitlines()[-8:])
+        l = (ETAT_RESEAU / "trace.txt").read_text(encoding="utf-8").splitlines()
+        return " | ".join(x for x in l if re.match(r"\d\d:\d\d:\d\d UGREEN", x))[-160:] or "aucune"
     except OSError:
         return "aucune"
 
