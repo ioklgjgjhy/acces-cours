@@ -541,6 +541,12 @@ ETAT_RESEAU = Path.home() / "Library/Application Support/Acces Cours/reseau"
 # Le réseau est reconnu à l'adresse physique de sa box : deux box peuvent avoir le même numéro.
 RELANCE_UGREEN = r"""
 D="$0"; mkdir -p "$D"
+note() { echo "$(date +%H:%M:%S) $*" >> "$D/trace.txt"; }
+[ "$(wc -l < "$D/trace.txt" 2>/dev/null || echo 0)" -gt 200 ] && : > "$D/trace.txt"
+# Dix secondes au plus : une commande bloquée ne doit jamais retenir la relance.
+js() { /usr/bin/perl -e 'alarm 10; exec @ARGV' /usr/bin/osascript -l JavaScript -e "$1" 2>> "$D/trace.txt"; }
+F=""; [ -e "$D/force" ] && { F=1; rm -f "$D/force"; }
+note "départ $F"
 reseau() {
   G=$(/sbin/route -n get default 2>/dev/null | /usr/bin/awk '/gateway:/{print $2}')
   [ -n "$G" ] || return 1
@@ -550,34 +556,37 @@ reseau() {
 }
 # Une fenêtre réduite ou masquée n'est pas à l'écran : elle ne doit pas réapparaître après la relance.
 visible() {
-  /usr/bin/osascript -l JavaScript -e 'ObjC.import("CoreGraphics");
+  js 'ObjC.import("CoreGraphics");
     const l = ObjC.deepUnwrap(ObjC.castRefToObject($.CGWindowListCopyWindowInfo(1, 0)));
-    l.some(w => w.kCGWindowOwnerPID == '"$1"' && w.kCGWindowLayer == 0 && w.kCGWindowBounds.Height > 100) ? "oui" : "non"' 2>/dev/null
+    l.some(w => w.kCGWindowOwnerPID == '"$1"' && w.kCGWindowLayer == 0 && w.kCGWindowBounds.Height > 100) ? "oui" : "non"'
 }
 cacher() {
-  /usr/bin/osascript -l JavaScript -e 'ObjC.import("AppKit");
+  js 'ObjC.import("AppKit");
     const l = $.NSRunningApplication.runningApplicationsWithBundleIdentifier("com.ugreen.pro.client").js;
-    l.forEach(a => a.hide); l.length' >/dev/null 2>&1
+    l.forEach(a => a.hide); l.length' >/dev/null
 }
 ugreen() { /usr/bin/lsappinfo info -only pid -app com.ugreen.pro.client 2>/dev/null | /usr/bin/tr -cd 0-9; }
 for tour in 1 2 3; do
   N=""
   for essai in 1 2 3 4 5 6 7 8 9 10 11 12; do
+    [ -n "$F" ] && { N=$(reseau); break; }
     sleep "$PAUSE"
     N=$(reseau) && break
     N=""
   done
-  [ -n "$N" ] || exit 0
+  note "réseau ${N:-aucun}"
+  [ -n "$N" ] || [ -n "$F" ] || exit 0
   A=$(cat "$D/dernier" 2>/dev/null)
-  [ "$N" = "$A" ] && [ "$1" != force ] && exit 0
-  echo "$N" > "$D/dernier"
-  [ -n "$A" ] || exit 0
+  [ "$N" = "$A" ] && [ -z "$F" ] && exit 0
+  [ -n "$N" ] && echo "$N" > "$D/dernier"
+  [ -n "$A" ] || [ -n "$F" ] || exit 0
   P=$(ugreen)
-  [ -n "$P" ] || exit 0
+  [ -n "$P" ] || { note "UGREEN fermée"; exit 0; }
   V=$(visible "$P")
-  /usr/bin/osascript -l JavaScript -e 'ObjC.import("AppKit");
+  note "UGREEN $P, fenêtre visible : ${V:-inconnu}"
+  js 'ObjC.import("AppKit");
     const l = $.NSRunningApplication.runningApplicationsWithBundleIdentifier("com.ugreen.pro.client").js;
-    l.forEach(a => a.terminate); l.length' >/dev/null 2>&1
+    l.forEach(a => a.terminate); l.length' >/dev/null
   for essai in 1 2 3 4 5 6 7 8 9 10; do [ -n "$(ugreen)" ] || break; sleep 1; done
   [ -z "$(ugreen)" ] || { date "+%d/%m/%Y à %Hh%M : UGREEN ne s'est pas fermée" >> "$D/relances.txt"; exit 0; }
   sleep "$PAUSE"
@@ -588,7 +597,8 @@ for tour in 1 2 3; do
   else
     /usr/bin/open -g -b com.ugreen.pro.client && date "+%d/%m/%Y à %Hh%M" >> "$D/relances.txt"
   fi
-  [ "$1" = force ] && exit 0
+  note "UGREEN rouverte : $(ugreen)"
+  [ -z "$F" ] || exit 0
 done
 """
 
@@ -620,6 +630,13 @@ def surveiller_reseau(actif):
     p = subprocess.run(["launchctl", "bootstrap", f"gui/{os.getuid()}", str(PLIST_RESEAU)],
                        capture_output=True, text=True)
     log.info("Relance de l'application UGREEN au changement de réseau : %s", p.stderr.strip() or "OK")
+
+
+def trace_relance():
+    try:
+        return " | ".join((ETAT_RESEAU / "trace.txt").read_text(encoding="utf-8").splitlines()[-8:])
+    except OSError:
+        return "aucune"
 
 
 def derniere_relance():
@@ -3078,9 +3095,14 @@ class Api:
         try:
             if not ugreen_installee():
                 return {"erreur": "L'application UGREEN n'est pas installée."}
-            subprocess.Popen(["/bin/bash", "-c", RELANCE_UGREEN, str(ETAT_RESEAU), "force"], start_new_session=True,
-                             env={**os.environ, "PAUSE": "5"}, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                             stderr=subprocess.DEVNULL)
+            # macOS donne au script lancé par launchd des droits que l'application n'a pas : on passe toujours par lui.
+            surveiller_reseau(True)
+            ETAT_RESEAU.mkdir(parents=True, exist_ok=True)
+            (ETAT_RESEAU / "force").touch()
+            subprocess.run(["launchctl", "kickstart", f"gui/{os.getuid()}/{AGENT_RESEAU}"], capture_output=True, timeout=15)
+            suivi = threading.Timer(50, lambda: log.info("Relance UGREEN, étapes : %s", trace_relance()))
+            suivi.daemon = True
+            suivi.start()
             log.info("Relance de l'application UGREEN demandée")
             return {"ok": True}
         except Exception as e:
@@ -4912,7 +4934,7 @@ if __name__ == "__main__":
         passer_a_ugreen()
         surveiller_reseau(bool(ugreen_installee()) and not lire_reglages().get("nas_ancien"))
         if derniere_relance():
-            log.info("Dernière relance de l'application UGREEN : %s", derniere_relance())
+            log.info("Dernière relance de l'application UGREEN : %s (%s)", derniere_relance(), trace_relance())
     except Exception:
         log.exception("Passage à l'application UGREEN")
     if synchro and synchro.reglages()["actif"]:
