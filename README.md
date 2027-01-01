@@ -1,4 +1,4 @@
-# Accès Cours — version 1.9.2
+# Accès Cours — version 1.9.3
 
 Outil local pour Mac : récupère les cours en replay du lycée, en sort le son,
 en fait un document Word, et range le tout par matière.
