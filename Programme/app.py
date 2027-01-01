@@ -221,23 +221,28 @@ def lire_index():
     return _INDEX["d"]
 
 
+_ECRITURE = threading.Lock()
+
+
 def ecrire_sur(chemin, texte, garder=0):
     """Écrit sans jamais abîmer ce qui existe : on écrit à côté, on vérifie,
     puis on remplace d'un coup. Une coupure de courant au mauvais moment laisse
     l'ancien fichier intact. Avec « garder », on conserve des sauvegardes."""
     chemin = Path(chemin)
-    tmp = chemin.with_name("~" + chemin.name)
-    tmp.write_text(texte, encoding="utf-8")
-    if tmp.stat().st_size != len(texte.encode("utf-8")):
-        tmp.unlink(missing_ok=True)
-        raise OSError("écriture incomplète de %s" % chemin.name)
-    if garder and chemin.exists():
-        try:
-            vieux = chemin.with_name(chemin.stem + ".sauvegarde" + chemin.suffix)
-            shutil.copy2(chemin, vieux)
-        except OSError:
-            pass
-    os.replace(tmp, chemin)
+    # Plusieurs tâches écrivent en même temps : chacune son tour, et un nom propre à ce processus.
+    tmp = chemin.with_name("~%d-%s" % (os.getpid(), chemin.name))
+    with _ECRITURE:
+        tmp.write_text(texte, encoding="utf-8")
+        if tmp.stat().st_size != len(texte.encode("utf-8")):
+            tmp.unlink(missing_ok=True)
+            raise OSError("écriture incomplète de %s" % chemin.name)
+        if garder and chemin.exists():
+            try:
+                vieux = chemin.with_name(chemin.stem + ".sauvegarde" + chemin.suffix)
+                shutil.copy2(chemin, vieux)
+            except OSError:
+                pass
+        os.replace(tmp, chemin)
 
 
 def ecrire_index():
@@ -527,6 +532,82 @@ def puce_apple():
                               timeout=5).stdout.strip() == "1"
     except (OSError, subprocess.SubprocessError):
         return False
+
+
+AGENT_RESEAU = "fr.transcription-cours.reseau"
+PLIST_RESEAU = Path.home() / "Library/LaunchAgents" / f"{AGENT_RESEAU}.plist"
+ETAT_RESEAU = Path.home() / "Library/Application Support/Acces Cours/reseau"
+
+# Le réseau est reconnu à l'adresse physique de sa box : deux box peuvent avoir le même numéro.
+RELANCE_UGREEN = r"""
+D="$0"; mkdir -p "$D"
+reseau() {
+  G=$(/sbin/route -n get default 2>/dev/null | /usr/bin/awk '/gateway:/{print $2}')
+  [ -n "$G" ] || return 1
+  /sbin/ping -c 1 -t 2 "$G" >/dev/null 2>&1
+  M=$(/usr/sbin/arp -n "$G" 2>/dev/null | /usr/bin/awk '{print $4}')
+  case "$M" in *:*) echo "$G $M";; *) return 1;; esac
+}
+ugreen() { /usr/bin/lsappinfo info -only pid -app com.ugreen.pro.client 2>/dev/null | /usr/bin/tr -cd 0-9; }
+for tour in 1 2 3; do
+  N=""
+  for essai in 1 2 3 4 5 6 7 8 9 10 11 12; do
+    sleep "$PAUSE"
+    N=$(reseau) && break
+    N=""
+  done
+  [ -n "$N" ] || exit 0
+  A=$(cat "$D/dernier" 2>/dev/null)
+  [ "$N" = "$A" ] && exit 0
+  echo "$N" > "$D/dernier"
+  [ -n "$A" ] || exit 0
+  P=$(ugreen)
+  [ -n "$P" ] || exit 0
+  /usr/bin/osascript -l JavaScript -e 'ObjC.import("AppKit");
+    const l = $.NSRunningApplication.runningApplicationsWithBundleIdentifier("com.ugreen.pro.client").js;
+    l.forEach(a => a.terminate); l.length' >/dev/null 2>&1
+  for essai in 1 2 3 4 5 6 7 8 9 10; do [ -n "$(ugreen)" ] || break; sleep 1; done
+  [ -z "$(ugreen)" ] || { date "+%d/%m/%Y à %Hh%M : UGREEN ne s'est pas fermée" >> "$D/relances.txt"; exit 0; }
+  sleep "$PAUSE"
+  /usr/bin/open -g -b com.ugreen.pro.client && date "+%d/%m/%Y à %Hh%M" >> "$D/relances.txt"
+done
+"""
+
+
+def surveiller_reseau(actif):
+    """macOS lance ce petit script quand le réseau change, et seulement là : rien ne tourne entre-temps."""
+    if sys.platform != "darwin":
+        return
+    plist = {"Label": AGENT_RESEAU, "ProgramArguments": ["/bin/bash", "-c", RELANCE_UGREEN, str(ETAT_RESEAU)],
+             "EnvironmentVariables": {"PAUSE": "5"}, "RunAtLoad": True, "ThrottleInterval": 10,
+             "WatchPaths": ["/private/var/run/resolv.conf",
+                            "/Library/Preferences/SystemConfiguration/com.apple.airport.preferences.plist"]}
+    if actif:
+        try:
+            with open(PLIST_RESEAU, "rb") as f:
+                if plistlib.load(f) == plist:
+                    return
+        except Exception:
+            pass
+    elif not PLIST_RESEAU.exists():
+        return
+    subprocess.run(["launchctl", "bootout", f"gui/{os.getuid()}/{AGENT_RESEAU}"], capture_output=True)
+    PLIST_RESEAU.unlink(missing_ok=True)
+    if not actif:
+        return
+    PLIST_RESEAU.parent.mkdir(parents=True, exist_ok=True)
+    with open(PLIST_RESEAU, "wb") as f:
+        plistlib.dump(plist, f)
+    p = subprocess.run(["launchctl", "bootstrap", f"gui/{os.getuid()}", str(PLIST_RESEAU)],
+                       capture_output=True, text=True)
+    log.info("Relance de l'application UGREEN au changement de réseau : %s", p.stderr.strip() or "OK")
+
+
+def derniere_relance():
+    try:
+        return (ETAT_RESEAU / "relances.txt").read_text(encoding="utf-8").split("\n")[-2]
+    except (OSError, IndexError):
+        return ""
 
 
 def passer_a_ugreen():
@@ -2892,7 +2973,7 @@ class Api:
     def ugreen_etat(self):
         import keyring
         e = {"apple": puce_apple(), "puce": materiel()[0], "dossier": str(ENREG), "installee": False, "mdp_ok": False,
-             "ancien": bool(lire_reglages().get("nas_ancien"))}
+             "ancien": bool(lire_reglages().get("nas_ancien")), "relance": derniere_relance()}
         try:
             e["installee"] = bool(ugreen_installee())
             e["mdp_ok"] = bool(keyring.get_password(TROUSSEAU_NAS, "mdp"))
@@ -2963,6 +3044,7 @@ class Api:
                 if r.get("erreur"):
                     return r
             ecrire_reglages({**lire_reglages(), "nas_ancien": bool(montrer)})
+            surveiller_reseau(not montrer and bool(ugreen_installee()))
             return {"ok": True}
         except Exception as e:
             log.exception("Ancienne synchronisation")
@@ -4696,6 +4778,9 @@ if __name__ == "__main__":
     verifier_auto()
     try:
         passer_a_ugreen()
+        surveiller_reseau(bool(ugreen_installee()) and not lire_reglages().get("nas_ancien"))
+        if derniere_relance():
+            log.info("Dernière relance de l'application UGREEN : %s", derniere_relance())
     except Exception:
         log.exception("Passage à l'application UGREEN")
     if synchro and synchro.reglages()["actif"]:
