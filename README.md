@@ -1,4 +1,4 @@
-# Accès Cours — version 1.7
+# Accès Cours — version 1.8
 
 Outil local pour Mac : récupère les cours en replay du lycée, en sort le son,
 en fait un document Word, et range le tout par matière.
@@ -52,8 +52,8 @@ C'est l'application UGREEN NAS qui copie les cours, même loin de la maison. Dan
 un bouton l'installe (page officielle, avec la version qui convient à la puce) ou l'ouvre, et chaque information
 à saisir a son bouton « Copier ». Le mot de passe reste dans le trousseau du Mac.
 
-Après un changement de Wi-Fi, l'envoi peut rester bloqué alors que l'application affiche « Réussi » :
-suspendre puis reprendre la tâche « Cours » le fait repartir.
+Après un changement de Wi-Fi, l'envoi peut rester bloqué alors que l'application affiche « Réussi ». Accès Cours
+la ferme donc, attend 5 secondes et la rouvre, même si Accès Cours est fermé. Rien ne tourne entre deux changements.
 
 L'ancienne synchronisation d'Accès Cours est coupée et cachée. « Remettre l'ancienne synchronisation » la fait
 revenir : elle recopie les cours dans les deux sens, ne supprime rien et garde les « Anciennes versions ».
