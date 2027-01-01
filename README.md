@@ -1,4 +1,4 @@
-# Accès Cours — version 1.6
+# Accès Cours — version 1.7
 
 Outil local pour Mac : récupère les cours en replay du lycée, en sort le son,
 en fait un document Word, et range le tout par matière.
@@ -46,13 +46,18 @@ Le bouton **Affichage**, en haut à droite, donne le fond clair ou sombre, la
 taille du texte, une police adaptée à la dyslexie, et l'accès au second espace
 (École du Louvre).
 
-## Synchronisation avec le NAS
+## NAS
 
-Dans Réglages, « Synchroniser avec le NAS » recopie les cours dans les deux sens,
-même fenêtre fermée. Rien n'est jamais supprimé. Un fichier remplacé est rangé dans
-« Anciennes versions », dans un dossier à la date du jour. Chaque copie est vérifiée
-deux fois, trois au moindre doute ; ce qui échoue va dans « Transfert erreur ».
-Le bouton en bas de la fenêtre montre l'avancement et le temps restant.
+C'est l'application UGREEN NAS qui copie les cours, même loin de la maison. Dans Réglages, partie « NAS » :
+un bouton l'installe (page officielle, avec la version qui convient à la puce) ou l'ouvre, et chaque information
+à saisir a son bouton « Copier ». Le mot de passe reste dans le trousseau du Mac.
+
+Après un changement de Wi-Fi, l'envoi peut rester bloqué alors que l'application affiche « Réussi » :
+suspendre puis reprendre la tâche « Cours » le fait repartir.
+
+L'ancienne synchronisation d'Accès Cours est coupée et cachée. « Remettre l'ancienne synchronisation » la fait
+revenir : elle recopie les cours dans les deux sens, ne supprime rien et garde les « Anciennes versions ».
+Ne jamais faire tourner les deux en même temps.
 
 ## Mises à jour
 
