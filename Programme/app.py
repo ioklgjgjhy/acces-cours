@@ -3519,6 +3519,8 @@ class Api:
             e = idx.get(base) or {}
             fich = racine / g.pop("rel") if g.get("rel") else None
             dt = date_de(base, fich)
+            if dt is None and source == "nas" and g["ts"]:
+                dt = datetime.fromtimestamp(g["ts"], TZ)     # comme sur le Mac : à défaut, la date du fichier
             rang = g.pop("dossier", None)
             mat = e.get("mat") or (matiere_de(base) if rang is None else None if rang == "Autres" else ANCIENS.get(rang, rang))
             g["nom"] = e.get("libelle") or mat or base
