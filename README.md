@@ -1,4 +1,4 @@
-# Accès Cours — version 1.9.3
+# Accès Cours — version 1.10
 
 Outil local pour Mac : récupère les cours en replay du lycée, en sort le son,
 en fait un document Word, et range le tout par matière.
@@ -78,6 +78,10 @@ Le numéro dit la taille du changement : 1.9.1 pour une petite correction, 1.10 
 À chaque lancement, l'application compare son numéro de version à celui du dépôt et
 installe la plus récente, après l'avoir démarrée à blanc, puis redémarre toute seule. L'ancienne est gardée.
 « Continuer sans attendre » remet le redémarrage à la fois suivante. L'application n'envoie jamais rien sur GitHub.
+
+Quand elle reste ouverte, elle regarde toutes les quinze minutes s'il y a du nouveau, seulement si elle ne fait rien :
+ni transcription, ni téléchargement, ni enregistrement, ni copie, et personne ne s'en sert depuis trois minutes.
+Elle redémarre alors à la même place : devant, derrière ou réduite.
 
 ## Sécurité
 
